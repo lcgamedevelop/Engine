@@ -1,6 +1,8 @@
 """Build native libraries with root CMake Presets, then package an APK or Play App Bundle with the SDL3 Activity framework."""
 
 import argparse
+import hashlib
+import mmap
 import os
 from pathlib import Path
 import shutil
@@ -8,9 +10,11 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 
 from artifact_output import validate_output
 from build_lock import exclusive_build
+from resource_catalog import FlatBuffer, parse_catalog, read_catalog, safe_file
 from runtime_settings import runtime_settings_bytes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -106,6 +110,52 @@ def main():
         return package(args, project, android, asset_builder, gradle)
 
 
+def store_chunked_texture(path, entry):
+    # Only a native texture with storage chunks has already passed engine compression.
+    with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        with memoryview(data)[entry["header_size"]:] as payload:
+            texture = FlatBuffer(payload, b"ETEX")
+            chunks = texture.field(texture.root, 12)
+            if texture.value(texture.root, 6, "<B") != 1 or chunks is None:
+                return False
+            vector = texture.pointer(chunks)
+            count = texture.scalar(vector, "<I")
+            # TextureChunk is a 20-byte FlatBuffers struct; encoding follows four uint32 fields.
+            if 20 * count > len(payload) - vector - 4:
+                raise ValueError("Invalid texture storage chunk table")
+            if not any(payload[vector + 4 + 20 * i + 16] in (1, 2) for i in range(count)):
+                return False
+        # APK Deflate includes the entity header, all mip levels and any raw fallback chunks.
+        compressor = zlib.compressobj(level=6, wbits=-15)
+        compressed_size = 0
+        while block := stream.read(256 * 1024):
+            compressed_size += len(compressor.compress(block))
+        compressed_size += len(compressor.flush())
+        return compressed_size * 100 >= len(data) * 99
+
+
+def stored_texture_paths(assets, rules):
+    snapshot = read_catalog(assets)
+    fingerprint = hashlib.sha256(b"android-texture-store-v1:" + snapshot).hexdigest()
+    if rules.is_file():
+        cached = rules.read_text(encoding="utf-8").splitlines()
+        if cached and cached[0] == fingerprint:
+            return cached[1:]
+    paths = []
+    for entry in parse_catalog(snapshot):
+        if (entry["kind"] == 6 and entry["path"] == "gen/" + entry["guid"]
+                and entry["offset"] == 0):
+            path = safe_file(assets, entry["path"])
+            if path.stat().st_size == entry["size"] and store_chunked_texture(path, entry):
+                paths.append(entry["path"])
+    paths.sort()
+    # The Android build lock serializes writers. Never publish a partial cache on interruption.
+    pending = rules.with_suffix(".tmp")
+    pending.write_text("\n".join([fingerprint, *paths]) + "\n", encoding="utf-8")
+    os.replace(pending, rules)
+    return paths
+
+
 def package(args, project, android, asset_builder, gradle):
     preset = "android-arm64-" + ("v8-" if args.backend == "v8" else "") + args.config
     if args.skip_native:
@@ -152,6 +202,10 @@ def package(args, project, android, asset_builder, gradle):
         "-PengineOrientation=" + android["orientation"],
         "-PengineFullscreen=" + str(android["fullscreen"]).lower(),
     ]
+    native_directory = ROOT / "build" / preset / "android"
+    rules = native_directory / "apk-texture-store.txt"
+    stored_paths = stored_texture_paths(native_directory / "assets", rules)
+    options.append("-PengineStoredTextureRules=" + str(rules))
     task = ":app:assemble" + args.config.title()
     if args.unsigned_bundle:
         source = ROOT / "build/android-gradle/play/outputs/bundle/release/app-release.aab"
@@ -182,6 +236,12 @@ def package(args, project, android, asset_builder, gradle):
             raise ValueError(f"Android delivery must contain only libmain.so; found: {native}")
         if prefix + "assets/catalog.bin" not in archive.namelist():
             raise ValueError("Android package is missing the separate runtime resource catalog")
+        if not args.unsigned_bundle and stored_paths:
+            stored_entries = {item.filename for item in archive.infolist()
+                              if item.compress_type == zipfile.ZIP_STORED}
+            for relative in stored_paths:
+                if "assets/" + relative not in stored_entries:
+                    raise ValueError(f"APK did not store the precompressed texture: {relative}")
         if args.skip_native:
             # CMake can select the next project before its resource build succeeds.
             catalog = cached_project / "cache/build/android/catalog.bin"

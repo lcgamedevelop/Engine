@@ -4147,6 +4147,46 @@ bool test_async_capture(const engine::EngineConfig& config)
     {
         return false;
     }
+    // Exhaust the public framebuffer handles without filling device memory. A screenshot
+    // may fail here, but the current frame must still reach the real swapchain.
+    const auto idle = gpu_counts();
+    const auto tiny =
+        bgfx::createTexture2D(4, 4, false, 1, bgfx::TextureFormat::BGRA8, BGFX_TEXTURE_RT);
+    if (!bgfx::isValid(tiny))
+    {
+        return false;
+    }
+    std::vector<bgfx::FrameBufferHandle> occupied;
+    for (std::uint32_t i = 0; i < bgfx::getCaps()->limits.maxFrameBuffers; ++i)
+    {
+        const auto buffer = bgfx::createFrameBuffer(1, &tiny, false);
+        if (!bgfx::isValid(buffer))
+        {
+            break;
+        }
+        occupied.push_back(buffer);
+    }
+    engine::ScreenshotId unavailable;
+    engine::ScreenshotSnapshot failed;
+    const auto unavailable_path = fixture.root / "unavailable.png";
+    const bool isolated =
+        !occupied.empty() &&
+        renderer.request_screenshot({.path = engine::PathUtils::to_utf8(unavailable_path)},
+                                    unavailable) &&
+        render_frames(windows, renderer, 1) && renderer.screenshot_status(unavailable, failed) &&
+        failed.state == engine::ScreenshotState::failed &&
+        failed.error_code == "readback_unavailable" && renderer.release_screenshot(unavailable);
+    for (auto buffer : occupied)
+    {
+        bgfx::destroy(buffer);
+    }
+    bgfx::destroy(tiny);
+    if (!expect(isolated && render_frames(windows, renderer, 8) && gpu_counts() == idle,
+                "unavailable screenshot target only fails its request and releases partial "
+                "allocations"))
+    {
+        return false;
+    }
     std::promise<void> release;
     const auto gate = release.get_future().share();
     auto busy = tasks.submit("Occupy capture admission",

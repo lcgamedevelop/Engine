@@ -63,10 +63,12 @@ std::string material(double roughness)
            std::to_string(roughness) + "\n";
 }
 
-std::string manifest()
+std::string manifest(std::string storage_override = {})
 {
     return "[common]\noutput = \"cache/build/game\"\n"
-           "[[common.items]]\nname = \"main\"\nstorage = \"package\"\nroots = [\"main.scene\"]\n"
+           "[[common.items]]\nname = \"main\"\nstorage = \"package\"\n" +
+           storage_override +
+           "roots = [\"main.scene\"]\n"
            "[[common.items]]\nname = \"extra\"\nstorage = \"files\"\nroots = [\"message.txt\"]\n";
 }
 
@@ -284,6 +286,7 @@ bool tests()
     {
         return false;
     }
+    const auto host_platform = catalog.data().target_platform;
     const auto stable_catalog = read(output / "catalog.bin");
     const auto stable_package = read(output / packed_path);
     const auto stable_stats = builder.last_build().revision;
@@ -308,6 +311,43 @@ bool tests()
                 "conflicting physical layouts rejected"))
     {
         return false;
+    }
+    const auto settings = fixture.root / "settings/editor-resource-build.toml";
+    if (!expect(write(settings, manifest("storage_overrides = { android = \"files\" }\n")) &&
+                    build(builder, fixture, {"main"}, "android") &&
+                    engine::ResourceSystem::read_catalog(output, catalog) &&
+                    catalog.find(scene_guid)->location->path == std::string("gen/") + scene_guid &&
+                    catalog.find(material_guid)->location->path ==
+                        std::string("gen/") + material_guid &&
+                    builder.last_build().package_count == 1,
+                "target storage override applies to the complete project dependency closure") ||
+        !expect(build(builder, fixture, {"main"}) &&
+                    engine::ResourceSystem::read_catalog(output, catalog) &&
+                    catalog.data().target_platform == host_platform &&
+                    catalog.find(scene_guid)->location->path.starts_with("packs/main-"),
+                "another platform uses the default storage with the same manifest") ||
+        !expect(write(settings,
+                      manifest("storage_overrides = { " + host_platform + " = \"files\" }\n")) &&
+                    build(builder, fixture, {"main"}) &&
+                    engine::ResourceSystem::read_catalog(output, catalog) &&
+                    catalog.find(scene_guid)->location->path == std::string("gen/") + scene_guid,
+                "omitted target resolves to the host before applying storage overrides"))
+    {
+        return false;
+    }
+    const auto prior_revision = builder.last_build().revision;
+    for (const auto* invalid :
+         {"true", "{ unknown = \"files\" }", "{ android = false }", "{ android = \"invalid\" }"})
+    {
+        if (!expect(
+                write(settings, manifest(std::string("storage_overrides = ") + invalid + "\n")) &&
+                    !builder.build(fixture.root, {}, std::vector<std::string>{"extra"}) &&
+                    builder.last_error().find("storage") != std::string::npos &&
+                    builder.last_build().revision == prior_revision,
+                "malformed overrides in an unselected item preserve the previous build"))
+        {
+            return false;
+        }
     }
     if (!expect(write(fixture.root / "settings/editor-resource-build.toml",
                       "target_platform = \"android\"\n" + manifest()) &&

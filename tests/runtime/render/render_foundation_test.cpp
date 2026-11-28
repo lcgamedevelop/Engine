@@ -390,18 +390,23 @@ bool check_effect_graphs()
                    error) &&
                next == ids.end();
     };
-    return expect(output({engine::RenderFrameKind::scene, true, true, true, true, true},
-                         {P::clear, P::scene, P::diffuse_capture, P::ui, P::rvt_overlay,
+    return expect(output({engine::RenderFrameKind::scene, true, true, true, true, OutputCapture::readable},
+                         {P::scene, P::clear, P::diffuse_capture, P::ui, P::rvt_overlay,
                           P::vsm_overlay, P::present, P::capture}),
                   "display composites all requested layers and readback follows presentation") &&
            expect(output({.kind = engine::RenderFrameKind::movie, .separate_chroma = true},
-                         {P::upload_y, P::upload_chroma, P::upload_v, P::clear, P::movie, P::present}),
+                         {P::upload_y, P::upload_chroma, P::upload_v, P::clear, P::movie}),
                   "I420 uploads all three planes before touching the frame") &&
-           expect(output({engine::RenderFrameKind::movie, true, true, true, true, true},
+           expect(output({engine::RenderFrameKind::movie, true, true, true, true, OutputCapture::readable},
                          {P::upload_y, P::upload_chroma, P::clear, P::movie, P::present, P::capture}),
                   "a captured movie uses its own output sequence") &&
-           expect(output({}, {P::clear, P::scene, P::present}),
-                  "a clear frame checks scene collection and submits only its presentation");
+           expect(output({.capture = OutputCapture::unavailable}, {P::scene, P::clear, P::capture}),
+                  "a failed capture target reports the request and presents directly") &&
+           expect(output({}, {P::scene, P::clear}),
+                  "an empty scene selects its fallback clear before displaying") &&
+           expect(output({.kind = engine::RenderFrameKind::scene, .ui = true, .rvt_overlay = true},
+                         {P::scene, P::clear, P::ui, P::rvt_overlay}),
+                  "ordinary scenes composite their layers directly into the swapchain");
 }
 
 engine::schema::MeshDataT quad()

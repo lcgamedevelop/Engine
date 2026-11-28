@@ -1,6 +1,10 @@
+[common]
+texture_storage = "zstd"
+
 [[common.items]]
 name = "game"
 storage = "package"
+storage_overrides = { android = "files" }
 roots = [
     "scripts/modules/virtual-shadows.ts",
     "scenes/virtual-shadows.scene",

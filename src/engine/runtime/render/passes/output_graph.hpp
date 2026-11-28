@@ -26,6 +26,13 @@ enum class OutputPass : FramePassId
     count
 };
 
+enum class OutputCapture
+{
+    none,
+    readable,
+    unavailable
+};
+
 struct OutputGraphKey
 {
     RenderFrameKind kind = RenderFrameKind::clear;
@@ -33,14 +40,13 @@ struct OutputGraphKey
     bool rvt_overlay = false;
     bool vsm_overlay = false;
     bool diffuse_capture = false;
-    bool screenshot = false;
+    OutputCapture capture = OutputCapture::none;
     bool separate_chroma = false;
     bool operator==(const OutputGraphKey&) const = default;
 };
 
-// Successive versions of the display image share FrameOutput's BGRA8 target. A partial write
-// (letterboxed movie, UI or overlay) loads the preceding version. Presentation samples the final
-// image into the swapchain; readback samples that same image, including every displayed overlay.
+// Partial writes (letterboxed movie, UI and overlays) load the previous version of the same
+// display surface. A screenshot uses a readable target for composition and presents its contents.
 [[nodiscard]] inline bool compile_output_graph(FrameGraphPlan& plan, const OutputGraphKey& key,
                                                FramePlanError& error) noexcept
 {
@@ -88,10 +94,11 @@ struct OutputGraphKey
     }
     else
     {
-        add(OutputPass::clear, {}, {&cleared, 1});
-        // Scene collection also publishes the empty / no-camera outcome for scoped requests.
-        add(OutputPass::scene, {&cleared, 1}, scene_outputs);
-        color = {&scene_color, 1};
+        // Encode the scene first to learn whether its full-screen resolve wrote every pixel.
+        // A needed background clear uses an earlier GPU View, including on the failure path.
+        add(OutputPass::scene, {}, scene_outputs);
+        add(OutputPass::clear, {&scene_color, 1}, {&cleared, 1});
+        color = {&cleared, 1};
         Predecessors after_capture;
         if (key.diffuse_capture)
         {
@@ -118,12 +125,18 @@ struct OutputGraphKey
     }
     const Predecessors after_capture =
         !movie && key.diffuse_capture ? Predecessors{&diffuse, 1} : Predecessors{};
-    add(OutputPass::present, color, {&presented, 1}, after_capture);
-    if (key.screenshot)
+    if (key.capture == OutputCapture::readable)
     {
+        add(OutputPass::present, color, {&presented, 1}, after_capture);
         add(OutputPass::capture, color, {}, {&present, 1}, true);
+        color = {&presented, 1};
+    }
+    else if (key.capture == OutputCapture::unavailable)
+    {
+        // Report only requests matching the submitted frame without issuing a GPU copy.
+        add(OutputPass::capture, color, {}, after_capture, true);
     }
     const Resources imports = movie ? Resources{&decoded, 1} : Resources{};
-    return plan.compile(std::span{declarations}.first(count), imports, {&presented, 1}, error);
+    return plan.compile(std::span{declarations}.first(count), imports, color, error);
 }
 } // namespace engine::render_detail

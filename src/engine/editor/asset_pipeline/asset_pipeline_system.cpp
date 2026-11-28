@@ -9,6 +9,7 @@
 #include "editor/asset_pipeline/asset_io.hpp"
 #include "editor/asset_pipeline/asset_metadata.hpp"
 #include "editor/asset_pipeline/asset_publish.hpp"
+#include "editor/asset_pipeline/asset_target_platform.hpp"
 #include "editor/asset_pipeline/importer_utils.hpp"
 #include "editor/asset_pipeline/project_lock.hpp"
 #include "runtime/app/app.hpp"
@@ -40,6 +41,22 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+namespace engine::editor::asset_pipeline
+{
+
+std::string_view resolve_target_platform(std::string_view requested) noexcept
+{
+    const auto platform = requested.empty() ? std::string_view(ENGINE_TARGET_PLATFORM) : requested;
+    if (platform == "macos" || platform == "ios" || platform == "windows" ||
+        platform == "android" || platform == "linux" || platform == "web")
+    {
+        return platform;
+    }
+    return {};
+}
+
+} // namespace engine::editor::asset_pipeline
 
 namespace engine::editor
 {
@@ -248,23 +265,6 @@ bool import_threads(const std::filesystem::path& settings, std::size_t& count, s
         return false;
     }
     count = static_cast<std::size_t>(*value);
-    return true;
-}
-
-bool target_settings(std::string_view requested, std::string& platform, std::string& error)
-{
-    ENGINE_PROFILE_FUNCTION();
-    platform = requested;
-    if (platform.empty())
-    {
-        platform = ENGINE_TARGET_PLATFORM;
-    }
-    if (platform != "macos" && platform != "ios" && platform != "windows" &&
-        platform != "android" && platform != "linux" && platform != "web")
-    {
-        error = "unsupported asset target platform: " + platform;
-        return false;
-    }
     return true;
 }
 
@@ -703,9 +703,10 @@ bool AssetPipelineSystem::build_assets(const std::filesystem::path& project_root
             return false;
         }
     }
-    std::string platform;
-    if (!target_settings(requested_target, platform, last_error_))
+    const std::string platform(asset_pipeline::resolve_target_platform(requested_target));
+    if (platform.empty())
     {
+        last_error_ = "unsupported asset target platform: " + std::string(requested_target);
         return false;
     }
     ProjectLock lock;

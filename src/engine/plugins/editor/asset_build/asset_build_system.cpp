@@ -8,6 +8,7 @@
 
 #include "editor/asset_pipeline/asset_io.hpp"
 #include "editor/asset_pipeline/asset_pipeline_system.hpp"
+#include "editor/asset_pipeline/asset_target_platform.hpp"
 #include "editor/asset_pipeline/project_lock.hpp"
 #include "runtime/resource/builtin_resources.hpp"
 #include "runtime/resource/resource_system.hpp"
@@ -212,8 +213,48 @@ bool read_paths(const toml::table& table, std::string_view key, bool required,
     return true;
 }
 
+bool read_item_storage(const toml::table& item, std::string_view target_platform, bool& package,
+                       std::string& error)
+{
+    const auto storage = item["storage"].value<std::string_view>();
+    if (!storage || (*storage != "files" && *storage != "package"))
+    {
+        error = "build item storage must be files or package";
+        return false;
+    }
+    package = *storage == "package";
+    if (!item.contains("storage_overrides"))
+    {
+        return true;
+    }
+    const auto* overrides = item["storage_overrides"].as_table();
+    if (!overrides)
+    {
+        error = "build item storage_overrides must be a table";
+        return false;
+    }
+    for (const auto& [platform, value] : *overrides)
+    {
+        const auto mode = value.value<std::string_view>();
+        if (platform.str().empty() || pipeline::resolve_target_platform(platform.str()).empty() ||
+            !mode || (*mode != "files" && *mode != "package"))
+        {
+            error =
+                "invalid resource storage override for platform: " + std::string(platform.str()) +
+                " (expected a supported platform and files or package)";
+            return false;
+        }
+        if (platform.str() == target_platform)
+        {
+            package = *mode == "package";
+        }
+    }
+    return true;
+}
+
 bool read_manifest(const std::filesystem::path& root, const std::filesystem::path& path,
-                   std::span<const std::string> selected, BuildManifest& output, std::string& error)
+                   std::span<const std::string> selected, std::string_view target_platform,
+                   BuildManifest& output, std::string& error)
 {
     ENGINE_PROFILE_FUNCTION();
     if (!relative_path(path) || *path.begin() != "settings" || !inspect_path(root / path, error))
@@ -331,7 +372,8 @@ bool read_manifest(const std::filesystem::path& root, const std::filesystem::pat
         for (const auto& [key, field] : *table)
         {
             (void)field;
-            if (key != "name" && key != "storage" && key != "roots" && key != "keep")
+            if (key != "name" && key != "storage" && key != "storage_overrides" && key != "roots" &&
+                key != "keep")
             {
                 error = "unknown resource build item setting: " + std::string(key.str());
                 return false;
@@ -339,9 +381,8 @@ bool read_manifest(const std::filesystem::path& root, const std::filesystem::pat
         }
         BuildItem item;
         item.name = (*table)["name"].value_or(std::string{});
-        const auto storage = (*table)["storage"].value_or(std::string{});
         if (!item_name(item.name) || item.name == "builtin" || !names.insert(item.name).second ||
-            (storage != "files" && storage != "package") ||
+            !read_item_storage(*table, target_platform, item.package, error) ||
             !read_paths(*table, "roots", true, item.roots, error) ||
             !read_paths(*table, "keep", false, item.roots, error))
         {
@@ -351,7 +392,6 @@ bool read_manifest(const std::filesystem::path& root, const std::filesystem::pat
             }
             return false;
         }
-        item.package = storage == "package";
         if (selected.empty() || selection.contains(item.name))
         {
             output.items.push_back(std::move(item));
@@ -671,13 +711,19 @@ bool AssetBuildSystem::build(const std::filesystem::path& project_root,
     std::error_code code;
     // 宿主的 /var 等标准路径别名先规范到真实项目根；项目子路径仍逐段拒绝符号链接。
     const auto root = std::filesystem::canonical(project_root, code);
+    const auto platform = pipeline::resolve_target_platform(target_platform);
+    if (platform.empty())
+    {
+        last_error_ = "unsupported asset target platform: " + std::string(target_platform);
+        return false;
+    }
     BuildManifest manifest;
     if (code || !inspect_path(root, last_error_) ||
         !read_manifest(root,
                        manifest_path.empty()
                            ? std::filesystem::path("settings/editor-resource-build.toml")
                            : manifest_path,
-                       selected, manifest, last_error_))
+                       selected, platform, manifest, last_error_))
     {
         if (last_error_.empty())
         {
@@ -685,7 +731,7 @@ bool AssetBuildSystem::build(const std::filesystem::path& project_root,
         }
         return false;
     }
-    if (!pipeline_.build_assets(root, target_platform))
+    if (!pipeline_.build_assets(root, platform))
     {
         last_error_ = pipeline_.last_error();
         return false;

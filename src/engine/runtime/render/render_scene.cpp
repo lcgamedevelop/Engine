@@ -99,8 +99,10 @@ reflection_scissor(const render_detail::PlanarReflectionPass& target,
 }
 } // namespace
 
-bool RenderSystem::draw_scene(Camera view_camera, const RenderSettings& rendering)
+bool RenderSystem::draw_scene(Camera view_camera, const RenderSettings& rendering,
+                              bool& display_covered)
 {
+    display_covered = false;
     ENGINE_PROFILE_ZONE("Render.drawScene");
     if (hdr_capture_status_ == SceneCaptureStatus::pending &&
         (!world_ || !world_->scene() || world_->scene()->id() != hdr_capture_scene_id_ ||
@@ -578,7 +580,8 @@ bool RenderSystem::draw_scene(Camera view_camera, const RenderSettings& renderin
         }
         case Stage::tone_map:
         {
-            return hdr.resolve(rendering, *frame_output_, *render_graph_);
+            display_covered = hdr.resolve(rendering, *frame_output_, *render_graph_);
+            return display_covered;
         }
         case Stage::linear_capture:
         {

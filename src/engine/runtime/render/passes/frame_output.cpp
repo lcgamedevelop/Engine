@@ -14,13 +14,30 @@ FrameOutput::~FrameOutput() noexcept
     ENGINE_PROFILE_FUNCTION();
     release();
 }
-bool FrameOutput::prepare(std::uint16_t width, std::uint16_t height)
+bool FrameOutput::prepare(std::uint16_t width, std::uint16_t height, bool capture_requested)
 {
     ENGINE_PROFILE_FUNCTION();
     if (width == 0 || height == 0)
     {
         return false;
     }
+    if (width != width_ || height != height_)
+    {
+        release_target();
+        width_ = width;
+        height_ = height;
+    }
+    offscreen_ = capture_requested && prepare_readable();
+    if (!offscreen_ && !pending_ && (capture_requested || bgfx::isValid(program_)))
+    {
+        release_presentation();
+    }
+    return true;
+}
+
+bool FrameOutput::prepare_readable()
+{
+    ENGINE_PROFILE_FUNCTION();
     if (!bgfx::isValid(program_))
     {
         const auto vs = bgfx::createShader(bgfx::copy(vs_hdr, sizeof(vs_hdr)));
@@ -63,11 +80,10 @@ bool FrameOutput::prepare(std::uint16_t width, std::uint16_t height)
     {
         return false;
     }
-    if (width != width_ || height != height_ || !bgfx::isValid(target_))
+    if (!bgfx::isValid(target_))
     {
-        release_target();
         color_ =
-            bgfx::createTexture2D(width, height, false, 1, bgfx::TextureFormat::BGRA8,
+            bgfx::createTexture2D(width_, height_, false, 1, bgfx::TextureFormat::BGRA8,
                                   BGFX_TEXTURE_RT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP);
         if (!bgfx::isValid(color_))
         {
@@ -78,7 +94,7 @@ bool FrameOutput::prepare(std::uint16_t width, std::uint16_t height)
         {
             GpuMemoryEntry entry;
             entry.kind = GpuMemoryKind::frame_output;
-            entry.logical_bytes = std::uint64_t{width} * height * 4;
+            entry.logical_bytes = std::uint64_t{width_} * height_ * 4;
             color_memory_.track(memory_, std::move(entry));
         }
         target_ = bgfx::createFrameBuffer(1, &color_, false);
@@ -87,17 +103,15 @@ bool FrameOutput::prepare(std::uint16_t width, std::uint16_t height)
             release_target();
             return false;
         }
-        width_ = width;
-        height_ = height;
     }
-    return bgfx::isValid(target_);
+    return true;
 }
 
 void FrameOutput::clear(std::uint32_t clear_color) const
 {
     ENGINE_PROFILE_FUNCTION();
     bgfx::setViewName(output_clear_view, "Display output clear");
-    bgfx::setViewFrameBuffer(output_clear_view, target_);
+    bgfx::setViewFrameBuffer(output_clear_view, target());
     bgfx::setViewRect(output_clear_view, 0, 0, width_, height_);
     bgfx::setViewClear(output_clear_view, BGFX_CLEAR_COLOR, clear_color);
     bgfx::touch(output_clear_view);
@@ -106,7 +120,7 @@ void FrameOutput::clear(std::uint32_t clear_color) const
 void FrameOutput::bind_ui() const
 {
     ENGINE_PROFILE_FUNCTION();
-    bgfx::setViewFrameBuffer(ui_view, target_);
+    bgfx::setViewFrameBuffer(ui_view, target());
 }
 
 void FrameOutput::present() const
@@ -128,7 +142,7 @@ void FrameOutput::present() const
 bool FrameOutput::capture(SceneScopeId scope, std::uint64_t scene)
 {
     ENGINE_PROFILE_FUNCTION();
-    if (pending_ || !bgfx::isValid(color_) ||
+    if (pending_ || !offscreen_ || !bgfx::isValid(color_) ||
         !bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::BGRA8,
                               BGFX_TEXTURE_READ_BACK | BGFX_TEXTURE_BLIT_DST))
     {
@@ -233,16 +247,10 @@ void FrameOutput::release_readback() noexcept
     readback_memory_.reset();
 }
 
-void FrameOutput::release() noexcept
+void FrameOutput::release_presentation() noexcept
 {
     ENGINE_PROFILE_FUNCTION();
-    if constexpr (web_readbacks)
-    {
-        readback_completion_.reset();
-        pending_ = false;
-    }
     release_target();
-    release_readback();
     if (bgfx::isValid(program_))
     {
         bgfx::destroy(program_);
@@ -258,6 +266,19 @@ void FrameOutput::release() noexcept
     program_ = BGFX_INVALID_HANDLE;
     sampler_ = BGFX_INVALID_HANDLE;
     vertices_ = BGFX_INVALID_HANDLE;
+}
+
+void FrameOutput::release() noexcept
+{
+    ENGINE_PROFILE_FUNCTION();
+    if constexpr (web_readbacks)
+    {
+        readback_completion_.reset();
+        pending_ = false;
+    }
+    release_presentation();
+    release_readback();
+    offscreen_ = false;
     width_ = height_ = 0;
     // On native platforms pixels_ remains alive through bgfx shutdown.
 }

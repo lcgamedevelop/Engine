@@ -34,6 +34,7 @@
 [[common.items]]
 name = "game"
 storage = "package"
+storage_overrides = { android = "files" }
 roots = ["scripts/game.ts", "scenes/main.scene"]
 keep = []
 ```
@@ -44,7 +45,9 @@ keep = []
 - `roots` 是入口；`keep` 补充无法静态发现的动态加载资源。两者均递归包含真实运行依赖，不需手写每张间接贴图、每个材质或 Shader。
 - `storage = "files"` 保持 `gen/<完整GUID>` 散文件；`storage = "package"` 按 GUID 排序串联完整 `ERS2` 实体，输出为 `packs/<构建项名>-<指纹>`，无后缀。catalog 记录实体的包内偏移和长度，不增加包内目录。
 
-构建项名称只使用小写字母、数字、连字符或下划线；`builtin` 保留给引擎。未知字段、重复名称、错误类型、越界路径和项目子路径中的符号链接均拒绝。清单不接受 `target_platform`；平台只由调用参数指定，支持 `macos/ios/windows/android/linux`，省略时采用宿主平台。默认输出 `cache/build/<platform>`；高级配置可在 `[common]` 下选填 `output = "cache/build/<专用目录>"`，不能覆盖导入缓存或内置 Shader 工具缓存。
+- 每组都须声明默认 `storage`。可选的 `storage_overrides` 表按实际构建目标覆盖该组的布局，其他平台使用默认值。例中的 Android 将同一资源闭包导出为独立文件，可避免从 APK 的大 Deflate 条目中反复查找单个资源。覆盖表的键限于受支持的平台，值限于 `files` 或 `package`；即使未选择该平台或构建项，也会验证配置。
+
+构建项名称只使用小写字母、数字、连字符或下划线；`builtin` 保留给引擎。未知字段、重复名称、错误类型、越界路径和项目子路径中的符号链接均拒绝。清单不接受 `target_platform`；平台只由调用参数指定，支持 `macos/ios/windows/android/linux/web`，省略时采用宿主平台。默认输出 `cache/build/<platform>`；高级配置可在 `[common]` 下选填 `output = "cache/build/<专用目录>"`，不能覆盖导入缓存或内置 Shader 工具缓存。
 
 一次 `build()` 可以选择一个或多个构建项；未指定名称时选择清单中的全部项。无已配置构建项时不能按名称选择。未知项、重复选择、缺失入口和不兼容的存储配置返回失败。所选项共同生成一份 `catalog.bin`，同一 GUID 只出现一次。同种存储方式的共享项目依赖归名称排序最前的选中项；同一项目资源同时要求散文件与合并包时明确报错。
 
@@ -64,6 +67,8 @@ texture_storage = "zstd"
 对于 ETC2 RGBA，构建器检查所有子资源的有效纹素。Alpha 全为 255 时，直接取出原始 ETC2 RGB 块，GPU 采样得到的 Alpha 为 1。含其他 Alpha 值的纹理保留完整 RGBA 块。两种情况均保留原有尺寸、mip 和色彩空间。运行时 CPU 保留导出的纹理载荷，按读取范围解压，GPU 上传后直接采样原生格式。
 
 各资源沿用自己的 GUID。多个材质需要共享同一纹理时，应在源材质的对应槽中引用同一 GUID。内容相同但 GUID 不同的纹理仍是独立资源，构建器按引用收集。
+
+Android 构建 APK 时，打包器检查独立 `gen/<GUID>` 原生纹理。已含 Zstd 块且对整个资源实体再做 Deflate 的节省不超过 1% 时，Gradle 将该条目按 ZIP STORE 写入签名前的包。合并包及其余条目沿用 Android 打包器的压缩选择。判定结果随已发布的资源目录更新，也用于生成 Play Bundle 的压缩规则。
 
 ## 两种依赖
 

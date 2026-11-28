@@ -128,13 +128,14 @@ bool build_plan(const FrameKey& key, const GraphDeclaration& declaration, FrameP
     return true;
 }
 
-bool validate_bindings(const FramePlan& plan, std::size_t slots, const FrameBindings& bindings,
+bool validate_bindings(const FramePlan& plan, const GraphDeclaration& declaration,
+                       const FrameBindings& bindings,
                        GraphError& error) noexcept
 {
 #if defined(ENGINE_ENABLE_TRACY_FUNCTIONS)
     ENGINE_PROFILE_ZONE("Render.graphValidateAliases");
 #endif
-    for (std::size_t slot = 0; slot < slots; ++slot)
+    for (std::size_t slot = 0; slot < declaration.slot_count; ++slot)
     {
         const auto first = plan.intervals[slot].first;
         if (first == GraphInterval::unused)
@@ -142,6 +143,16 @@ bool validate_bindings(const FramePlan& plan, std::size_t slots, const FrameBind
             continue;
         }
         const auto texture = bindings.textures[slot];
+        if (bindings.swapchain_output && slot == declaration.root)
+        {
+            if (texture != graph_invalid_texture)
+            {
+                error = {"Swapchain output cannot also bind a texture", plan.scheduled[first].pass,
+                         declaration.root};
+                return false;
+            }
+            continue;
+        }
         if (texture == graph_invalid_texture)
         {
             error = {"Render graph resource has no valid texture binding",
@@ -217,7 +228,7 @@ bool RenderGraph::compile_frame(const GraphDeclaration& declaration, bool immuta
         // Identical slot identities prove the same aliases and validity as the last success.
         if (bindings_ != bindings)
         {
-            if (!validate_bindings(plan_, declaration.slot_count, bindings, error))
+            if (!validate_bindings(plan_, declaration, bindings, error))
             {
                 return false;
             }
@@ -228,7 +239,7 @@ bool RenderGraph::compile_frame(const GraphDeclaration& declaration, bool immuta
     {
         FramePlan candidate;
         if (!build_plan(key_, declaration, candidate, error) ||
-            !validate_bindings(candidate, declaration.slot_count, bindings, error))
+            !validate_bindings(candidate, declaration, bindings, error))
         {
             return false;
         }

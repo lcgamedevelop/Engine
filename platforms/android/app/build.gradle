@@ -65,6 +65,14 @@ android {
             assets.srcDir new File(nativeDirectory, 'assets')
         }
     }
+    androidResources {
+        def textureRules = providers.gradleProperty('engineStoredTextureRules')
+        if (textureRules.isPresent()) {
+            def selected = providers.fileContents(layout.projectDirectory.file(textureRules.get()))
+                .asText.get().readLines().drop(1)
+            noCompress.addAll(selected)
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

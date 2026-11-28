@@ -268,6 +268,10 @@ Release 回归覆盖渲染图依赖、HDR 和透明、实窗、天空及材质�
 
 运行 `editor.texture_pipeline`、`editor.asset_build`、`resource.codecs` 可复核导入、打包和分块解码。静帧原图、逐资源校验、签名包和设备原始数据按实验分类保存在独立记录根目录的 `records/performance/experiments/render-lab/`，从 `records/notes/render-optimization-log.md` 进入对应报告。
 
+正式项目在同一模拟器上强停进程后启动，计时至玩法就绪。Android 构建将项目资源从 APK 内的单个压缩合包改为独立条目后，Render Lab 从观察 215 秒仍未就绪降至 16.82、16.85 秒，Showcase 从 7.76 秒降至 5.85、5.67 秒。两种布局逐项核对了 Render Lab 的 3,254 个资源和 Showcase 的 4,205 个资源。两款新 APK 均已运行，并验证 Showcase 可以从菜单进入 PBR 场景。
+
+同一全效果外景另用资源完全相同的两版 APK 对照普通帧直写交换链。固定、移动镜头各采集 60 秒实际呈现时间，固定镜头从 42.81 变为 41.60 FPS，移动镜头从 31.17 变为 31.38 FPS，对应 P95 帧间隔从 34.60、50.68 ms 变为 35.04、50.39 ms。Mac M1 Max 在 1920×1080 下分别对照纯场景和带 HUD 的实际窗口，两组 RGB 差异均为零。[渲染输出契约](runtime/class-diagrams/render-graph.md)
+
 ### 渲染提交与性能采样
 
 当前性能采样与中文报告入口见[性能采样](runtime/performance.md)。macOS arm64 / Metal 的受影响 Debug（Tracy OFF）和 Release（Tracy ON）目标编译、链接通过；Release `engine.render_submission` 及性能分析工具检查通过。工具检查覆盖父子／跨线程计时、缺失自身时间、异步 GPU 源帧、旧结果去重、非法时间戳与中文单文件报告。代表场景实窗采集验证了宿主、资源准备、各提交阶段、bgfx 内部回调及原生视图记录；这不等于首帧加载、独占 GPU Shader 成本或其他平台已测。具体项目资源、截图和采样结果留在各自忽略目录。

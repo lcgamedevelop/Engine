@@ -13,7 +13,7 @@
 
 namespace engine::render_detail
 {
-// Final display-space image shared by presentation and ordinary screenshots.
+// Chooses the swapchain or the readable capture target for this frame.
 class FrameOutput final
 {
 public:
@@ -24,7 +24,7 @@ public:
     ~FrameOutput() noexcept;
     FrameOutput(const FrameOutput&) = delete;
     FrameOutput& operator=(const FrameOutput&) = delete;
-    [[nodiscard]] bool prepare(std::uint16_t width, std::uint16_t height);
+    [[nodiscard]] bool prepare(std::uint16_t width, std::uint16_t height, bool capture_requested);
     void clear(std::uint32_t clear_color) const;
     void bind_ui() const;
     void present() const;
@@ -49,12 +49,12 @@ public:
     [[nodiscard]] bgfx::TextureHandle color() const noexcept
     {
         ENGINE_PROFILE_FUNCTION_PROBE();
-        return color_;
+        return offscreen_ ? color_ : bgfx::TextureHandle{bgfx::kInvalidHandle};
     }
     [[nodiscard]] bgfx::FrameBufferHandle target() const noexcept
     {
         ENGINE_PROFILE_FUNCTION_PROBE();
-        return target_;
+        return offscreen_ ? target_ : bgfx::FrameBufferHandle{bgfx::kInvalidHandle};
     }
     [[nodiscard]] std::uint16_t width() const noexcept
     {
@@ -69,6 +69,8 @@ public:
     void release() noexcept;
 
 private:
+    [[nodiscard]] bool prepare_readable();
+    void release_presentation() noexcept;
     void release_target() noexcept;
     void release_readback() noexcept;
     GpuMemoryTracker* memory_;
@@ -82,6 +84,7 @@ private:
     bgfx::VertexBufferHandle vertices_ = BGFX_INVALID_HANDLE;
     std::uint16_t width_ = 0, height_ = 0;
     std::uint16_t capture_width_ = 0, capture_height_ = 0;
+    bool offscreen_ = false;
     bool pending_ = false;
     std::vector<std::byte> pixels_;
     [[no_unique_address]] memory_profile::Allocation pixels_allocation_;

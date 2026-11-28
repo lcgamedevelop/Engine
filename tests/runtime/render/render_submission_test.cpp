@@ -101,6 +101,23 @@ bool graph_contract()
         return false;
     }
 
+    bindings.swapchain_output = true;
+    if (!expect(!compile_hdr(false), "window output rejects an additional texture binding"))
+    {
+        return false;
+    }
+    bindings.textures[HdrSlot::output] = graph_invalid_texture;
+    if (!expect(compile_hdr(false) && graph.cache_hit(),
+                "a write-only swapchain root reuses the same encoder plan"))
+    {
+        return false;
+    }
+    bindings.swapchain_output = false;
+    if (!expect(!compile_hdr(false), "a readable output requires its texture on cache hits"))
+    {
+        return false;
+    }
+    bindings.textures[HdrSlot::output] = HdrSlot::output;
     // Independent two-stage effect declared in reverse dependency order.
     GraphDeclaration effect;
     effect.pass_count = 2;
