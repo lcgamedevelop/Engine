@@ -507,6 +507,8 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                 mode == SceneDrawMode::surface && bgfx::isValid(program->depth_program);
             const bool forward_inputs = !coverage_depth && !material_surface;
             const bool pbr_opaque = mode == SceneDrawMode::opaque && material.pbr_opaque;
+            using MaterialPass = render_detail::GpuProgram::MaterialPass;
+            auto material_pass = pbr_opaque ? MaterialPass::pbr_opaque : MaterialPass::color;
             auto regular_program = pbr_opaque ? program->pbr_opaque_program : program->program;
             auto instanced_program =
                 pbr_opaque ? program->instanced_pbr_opaque_program : program->instanced_program;
@@ -525,6 +527,7 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                 }
                 regular_program = program->surface_program;
                 instanced_program = program->instanced_surface_program;
+                material_pass = MaterialPass::surface;
                 surface_material_draws += material_surface;
             }
             else if (coverage_depth)
@@ -533,6 +536,7 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                     solid_depth ? program->solid_depth_program : program->depth_program;
                 instanced_program = solid_depth ? program->instanced_solid_depth_program
                                                 : program->instanced_depth_program;
+                material_pass = MaterialPass::depth;
                 ++coverage_draws;
                 solid_depth_draws += solid_depth;
                 position_stream_draws += solid_depth &&
@@ -576,7 +580,8 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                 avoided_uniform_bytes += 20 * sizeof(float);
             }
             if (!solid_depth &&
-                !program->bind_material(material, frame_textures, draw.max_anisotropy, pbr_opaque))
+                !program->bind_material(material, frame_textures, draw.max_anisotropy,
+                                        material_pass))
             {
                 return false;
             }

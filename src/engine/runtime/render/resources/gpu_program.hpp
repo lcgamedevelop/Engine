@@ -10,6 +10,7 @@
 
 #include <bgfx/bgfx.h>
 
+#include <cstdint>
 #include <span>
 #include <string>
 #include <vector>
@@ -25,6 +26,15 @@ namespace engine::render_detail
 // 独占 shader、program 和材质绑定句柄；仅在渲染线程且 bgfx 存活时使用。
 struct GpuProgram
 {
+    enum class MaterialPass : std::uint8_t
+    {
+        color = 1 << 0,
+        pbr_opaque = 1 << 1,
+        surface = 1 << 2,
+        depth = 1 << 3,
+        rvt = 1 << 4,
+    };
+
     GpuProgram() = default;
     ~GpuProgram() noexcept;
     GpuProgram(const GpuProgram&) = delete;
@@ -38,7 +48,7 @@ struct GpuProgram
                                         MaterialBinding& output) const;
     [[nodiscard]] bool bind_material(const MaterialBinding& material,
                                      std::span<const bgfx::TextureHandle> frame_textures,
-                                     bool max_anisotropy, bool pbr_opaque = false) const;
+                                     bool max_anisotropy, MaterialPass pass) const;
     [[nodiscard]] bool supports_instancing() const noexcept
     {
         ENGINE_PROFILE_FUNCTION_PROBE();

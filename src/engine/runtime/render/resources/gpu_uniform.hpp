@@ -2,6 +2,7 @@
 
 #include <bgfx/bgfx.h>
 
+#include <cstdint>
 #include <string>
 
 namespace engine::render_detail
@@ -12,7 +13,7 @@ struct GpuUniform
 {
     std::string name;
     bgfx::UniformHandle handle = BGFX_INVALID_HANDLE;
-    bool used_by_pbr_opaque = false;
+    std::uint8_t material_passes = 0;
 };
 
 } // namespace engine::render_detail
