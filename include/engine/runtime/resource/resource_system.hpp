@@ -11,6 +11,8 @@
 
 #include <map>
 #include <memory>
+#include <span>
+#include <vector>
 #include <string>
 #include <type_traits>
 
@@ -62,6 +64,9 @@ public:
     [[nodiscard]] bool configure_async(TaskSystem& file_tasks, TaskSystem& read_tasks,
                                        const ResourceReadConfig& config);
     [[nodiscard]] bool read(std::string_view guid, std::unique_ptr<Resource>& output);
+    // Reads a bounded prefix in input order; a failure leaves the preceding successes in output.
+    [[nodiscard]] bool read_prefix(std::span<const std::string_view> guids,
+                                   std::vector<std::unique_ptr<Resource>>& output);
     [[nodiscard]] bool begin_read(std::string_view guid, std::unique_ptr<ResourceRead>& output);
     [[nodiscard]] bool validate_memory(Resource& candidate);
     [[nodiscard]] bool begin_read_memory(std::unique_ptr<Resource>& candidate,
@@ -90,6 +95,8 @@ protected:
 private:
     struct ReadState;
     [[nodiscard]] const ResourceCodec* codec(schema::AssetKind kind) const noexcept;
+    [[nodiscard]] bool read_input(std::string_view guid, const schema::AssetEntryT*& entry,
+                                  const ResourceCodec*& handler, ByteBuffer& entity);
     [[nodiscard]] bool validate_memory_info(const Resource& resource);
     [[nodiscard]] static bool decode_single(const schema::AssetEntryT& entry,
                                             const ResourceCodec& codec, std::uint64_t generation,

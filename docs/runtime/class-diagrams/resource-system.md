@@ -18,6 +18,7 @@ classDiagram
         +generation() uint64_t
         +configure_async(TaskSystem& file_tasks, TaskSystem& read_tasks, const ResourceReadConfig& config) bool
         +read(string_view guid, unique_ptr~Resource~& output) bool
+        +read_prefix(span~const string_view~ guids, vector~unique_ptr~Resource~~& output) bool
         +begin_read(string_view guid, unique_ptr~ResourceRead~& output) bool
         +validate_memory(Resource& candidate) bool
         +begin_read_memory(unique_ptr~Resource~& candidate, unique_ptr~ResourceRead~& output) bool
@@ -68,6 +69,8 @@ ResourceView 是 span<const Resource* const> 的标准别名，只包含本次�
 - ResourceReadConfig 分别限制单项数、候选输入字节和每 tick 完成数；超过单项允许上限返回 budget_exceeded，不能永久排队。容量暂满返回 busy，由插件有界排队重试。字节预算不冒充总驻留内存上限。
 
 同步与异步读取都先验证完整实体的哈希和信封，再将缓冲中的只读载荷视图交给类型处理器。任务独占实体缓冲直到处理器返回，已交付资源自行持有解码结果。需要独立载荷的离线实体工具仍向调用方转交拥有所有权的字节。
+
+read_prefix 同步读取调用者给出的连续 GUID 前缀，独立读取每个实体。协调线程顺序进行 VFS 读取，资源读取任务域可同时校验和解码本批实体。每批遵守配置的在途数量与字节预算，期间所有输入和候选活到工作结束。输出要求为空，按输入顺序交付已成功的前缀，返回 false 时首个失败项可从系统错误取得。剩余 GUID 由调用者继续提交。没有并行额度时按单项 read 推进。
 
 ## 单项异步读取
 
