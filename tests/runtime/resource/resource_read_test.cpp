@@ -320,7 +320,7 @@ bool single_resource_operations(const std::filesystem::path& root)
     using namespace engine;
     ThreadSystem threads({2});
     TaskSystem files(threads, {"ResourceFileTest", 1});
-    TaskSystem decoding(threads, {"ResourceDecodeTest", 1});
+    TaskSystem decoding(threads, {"ResourceDecodeTest", 2});
     ResourceSystem resources;
     if (!threads.initialize({}) || !files.initialize({}) || !decoding.initialize({}) ||
         !resources.add<SourceResourceCodec>() || !resources.initialize({}))
@@ -384,6 +384,30 @@ bool single_resource_operations(const std::filesystem::path& root)
         }
         return operation.status() != ResourceReadStatus::reading;
     };
+    auto parallel = config;
+    parallel.max_in_flight = 4;
+    parallel.max_in_flight_bytes = entity.size();
+    const std::array<std::string_view, 2> pair{guid, guid};
+    std::vector<std::unique_ptr<Resource>> decoded;
+    if (!resources.configure_async(files, decoding, parallel) ||
+        !expect(resources.read_prefix(pair, decoded) && decoded.size() == 1 &&
+                    decoded.front()->info().guid == guid,
+                "a synchronous decode prefix respects the entity byte window"))
+    {
+        return false;
+    }
+    decoded.clear();
+    parallel.max_in_flight_bytes *= 4;
+    const std::array<std::string_view, 3> with_missing{guid, guid, "missing"};
+    if (!resources.configure_async(files, decoding, parallel) ||
+        !expect(!resources.read_prefix(with_missing, decoded) && decoded.size() == 2 &&
+                    decoded[0]->info().guid == guid && decoded[1]->info().guid == guid &&
+                    decoded[0] != decoded[1] && resources.error() == ResourceError::not_found,
+                "a late read failure delivers preceding validated entities in order") ||
+        !resources.configure_async(files, decoding, config))
+    {
+        return false;
+    }
     std::unique_ptr<Resource> synchronous;
     std::unique_ptr<ResourceRead> operation;
     std::unique_ptr<ResourceRead> pending;

@@ -74,7 +74,7 @@ struct Fixture
 {
     ThreadSystem threads{{2}};
     TaskSystem files{threads, {"GraphFiles", 1}};
-    TaskSystem decoding{threads, {"GraphDecoding", 1}};
+    TaskSystem decoding{threads, {"GraphDecoding", 2}};
     TaskSystem planning{threads, {"GraphPlanning", 1}};
     ResourceSystem resources;
     ResourceGraphSystem graph{resources, planning, {}};
