@@ -229,28 +229,25 @@ bool HdrPostProcessPass::prepare(std::uint16_t width, std::uint16_t height, bool
         release();
         return false;
     }
-    const bool reuse_opaque_color = ssr_enabled && samples > 1;
     if (width_ != width || height_ != height || samples_ != samples ||
-        reuse_opaque_color_ != reuse_opaque_color || !bgfx::isValid(framebuffer_))
+        ssr_enabled_ != ssr_enabled || !bgfx::isValid(framebuffer_))
     {
         release_targets();
         width_ = width;
         height_ = height;
         samples_ = samples;
-        reuse_opaque_color_ = reuse_opaque_color;
+        ssr_enabled_ = ssr_enabled;
         const auto scene_color_flags = render_target_flags(samples) | linear_clamp;
         color_ = bgfx::createTexture2D(width, height, false, 1, bgfx::TextureFormat::RGBA16F,
                                        scene_color_flags);
-        specular_ = bgfx::createTexture2D(width, height, false, 1, bgfx::TextureFormat::RGBA16F,
-                                          scene_color_flags);
-        if (!reuse_opaque_color_)
+        if (!reuse_opaque_color())
         {
             final_color_ = bgfx::createTexture2D(
                 width, height, false, 1, bgfx::TextureFormat::RGBA16F,
                 scene_color_flags | (samples == 1 ? BGFX_TEXTURE_BLIT_DST : 0));
         }
         const auto depth_flags = render_target_flags(samples) | BGFX_TEXTURE_RT_WRITE_ONLY;
-        if (reuse_opaque_color_ &&
+        if (reuse_opaque_color() &&
             bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::D32FS8, depth_flags))
         {
             depth_ = bgfx::createTexture2D(width, height, false, 1, bgfx::TextureFormat::D32FS8,
@@ -270,18 +267,46 @@ bool HdrPostProcessPass::prepare(std::uint16_t width, std::uint16_t height, bool
             depth_ = bgfx::createTexture2D(width, height, false, 1, bgfx::TextureFormat::D32F,
                                            depth_flags);
         }
-        if (bgfx::isValid(color_) && bgfx::isValid(depth_) && bgfx::isValid(specular_) &&
-            bgfx::isValid(scene_color()))
+        if (bgfx::isValid(color_) && bgfx::isValid(depth_) && bgfx::isValid(scene_color()))
         {
-            std::array<bgfx::Attachment, 3> attachments{};
-            // SSR reads both resolves. Transparency initializes the reused color samples.
-            const auto opaque_attachment_flags =
-                reuse_opaque_color_ ? BGFX_ATTACHMENT_RESOLVE_ONLY : BGFX_ATTACHMENT_NONE;
-            attachments[0].init(color_, bgfx::Access::Write, 0, 1, 0, opaque_attachment_flags);
-            attachments[1].init(specular_, bgfx::Access::Write, 0, 1, 0, opaque_attachment_flags);
-            attachments[2].init(depth_, bgfx::Access::Write, 0, 1, 0, BGFX_ATTACHMENT_NONE);
-            framebuffer_ = bgfx::createFrameBuffer(static_cast<std::uint8_t>(attachments.size()),
-                                                   attachments.data(), false);
+            // Keep the shader's second output bound. Only SSR consumes its full precision.
+            const auto make_opaque_target =
+                [&](bgfx::TextureFormat::Enum format, std::uint64_t flags)
+            {
+                specular_ = bgfx::createTexture2D(width, height, false, 1, format, flags);
+                if (!bgfx::isValid(specular_))
+                {
+                    return;
+                }
+                std::array<bgfx::Attachment, 3> attachments{};
+                const auto resolve =
+                    reuse_opaque_color() ? BGFX_ATTACHMENT_RESOLVE_ONLY : BGFX_ATTACHMENT_NONE;
+                attachments[0].init(color_, bgfx::Access::Write, 0, 1, 0, resolve);
+                attachments[1].init(specular_, bgfx::Access::Write, 0, 1, 0, resolve);
+                attachments[2].init(depth_, bgfx::Access::Write, 0, 1, 0, BGFX_ATTACHMENT_NONE);
+                const auto count = static_cast<std::uint8_t>(attachments.size());
+                if (bgfx::isFrameBufferValid(count, attachments.data()))
+                {
+                    framebuffer_ = bgfx::createFrameBuffer(count, attachments.data(), false);
+                }
+                if (!bgfx::isValid(framebuffer_))
+                {
+                    bgfx::destroy(specular_);
+                    specular_ = BGFX_INVALID_HANDLE;
+                }
+            };
+            const auto write_only = render_target_flags(samples) | BGFX_TEXTURE_RT_WRITE_ONLY;
+            if (!ssr_enabled &&
+                (caps->formats[bgfx::TextureFormat::R8] &
+                 render_target_sample_capability(samples)) != 0 &&
+                bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::R8, write_only))
+            {
+                make_opaque_target(bgfx::TextureFormat::R8, write_only);
+            }
+            if (!bgfx::isValid(framebuffer_))
+            {
+                make_opaque_target(bgfx::TextureFormat::RGBA16F, scene_color_flags);
+            }
             // SSR has finished reading the opaque colors by the time this view writes them.
             const std::array final_attachments = {scene_color(), depth_};
             final_framebuffer_ = bgfx::createFrameBuffer(2, final_attachments.data(), false);
@@ -368,7 +393,8 @@ void HdrPostProcessPass::begin_scene(std::uint32_t clear_color, bool depth_prepa
     bgfx::setViewName(main_view, "Opaque scene and environment specular");
     bgfx::setViewFrameBuffer(main_view, framebuffer_);
     bgfx::setViewRect(main_view, 0, 0, width_, height_);
-    const auto clear_flags = BGFX_CLEAR_COLOR | (depth_prepared ? 0 : BGFX_CLEAR_DEPTH);
+    const auto clear_flags = BGFX_CLEAR_COLOR | (depth_prepared ? 0 : BGFX_CLEAR_DEPTH) |
+                             (ssr_enabled_ ? 0 : BGFX_CLEAR_DISCARD_COLOR_1);
     bgfx::setViewClear(main_view, clear_flags, 1.0F, 0, clear_palette, 1);
     bgfx::touch(main_view);
 }
@@ -397,7 +423,7 @@ void HdrPostProcessPass::begin_transparency(bgfx::TextureHandle frozen_scene, co
         // Populate every color sample through a draw, preserving the opaque MSAA depth.
         set_post_view(scene_copy_view, "Initialize transparent MSAA scene", final_framebuffer_,
                       width_, height_);
-        if (reuse_opaque_color_)
+        if (reuse_opaque_color())
         {
             bgfx::setViewClear(scene_copy_view, BGFX_CLEAR_COLOR, 0, 1.0F, 0);
         }
@@ -618,7 +644,7 @@ void HdrPostProcessPass::release_targets() noexcept
     width_ = 0;
     height_ = 0;
     samples_ = 1;
-    reuse_opaque_color_ = false;
+    ssr_enabled_ = false;
 }
 
 void HdrPostProcessPass::release() noexcept

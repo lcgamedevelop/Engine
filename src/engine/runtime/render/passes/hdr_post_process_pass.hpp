@@ -48,12 +48,12 @@ public:
     [[nodiscard]] bgfx::TextureHandle opaque_specular() const noexcept
     {
         ENGINE_PROFILE_FUNCTION_PROBE();
-        return specular_;
+        return ssr_enabled_ ? specular_ : bgfx::TextureHandle{bgfx::kInvalidHandle};
     }
     [[nodiscard]] bgfx::TextureHandle scene_color() const noexcept
     {
         ENGINE_PROFILE_FUNCTION_PROBE();
-        return reuse_opaque_color_ ? color_ : final_color_;
+        return reuse_opaque_color() ? color_ : final_color_;
     }
     void begin_transparency(bgfx::TextureHandle frozen_scene, const float* view,
                             const float* projection);
@@ -63,6 +63,10 @@ public:
     void release() noexcept;
 
 private:
+    [[nodiscard]] bool reuse_opaque_color() const noexcept
+    {
+        return ssr_enabled_ && samples_ > 1;
+    }
     [[nodiscard]] bool initialize_resources();
     void release_bloom() noexcept;
     void release_targets() noexcept;
@@ -88,7 +92,7 @@ private:
     std::uint16_t width_ = 0;
     std::uint16_t height_ = 0;
     std::uint8_t samples_ = 1;
-    bool reuse_opaque_color_ = false;
+    bool ssr_enabled_ = false;
     std::array<std::uint16_t, 2> bloom_widths_{};
     std::array<std::uint16_t, 2> bloom_heights_{};
 };
