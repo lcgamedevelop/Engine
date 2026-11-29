@@ -10,6 +10,7 @@
 #include "runtime/render/passes/hdr_graph.hpp"
 #include "runtime/render/render_constants.hpp"
 #include "runtime/render/render_system.hpp"
+#include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/scene/camera.hpp"
 #include "runtime/scene/environment_component.hpp"
 #include "runtime/scene/light.hpp"
@@ -723,6 +724,7 @@ bool cross_mesh_indices(WindowSystem& window, RenderSystem& renderer, WorldSyste
     {
         return false;
     }
+    MeshRenderer left_renderer;
     for (const auto* geometry : {&left, &right})
     {
         auto mesh = scene->create_node("Triangle").add_component<MeshRenderer>();
@@ -730,6 +732,10 @@ bool cross_mesh_indices(WindowSystem& window, RenderSystem& renderer, WorldSyste
             !mesh.material().set_type("builtin://materials/default-pbr"))
         {
             return false;
+        }
+        if (geometry == &left)
+        {
+            left_renderer = mesh;
         }
     }
     SceneCaptureImage direct, merged;
@@ -816,6 +822,14 @@ bool cross_mesh_indices(WindowSystem& window, RenderSystem& renderer, WorldSyste
         std::printf("GPU memory counts %llu shared backing bytes for the vertex page.\n",
                     static_cast<unsigned long long>(backing_bytes));
     }
+    SceneCaptureImage baked;
+    RenderViewStats baked_stats;
+    if (!left_renderer.set_mesh(left.path + "-baked") ||
+        !capture(window, renderer, baked, baked_stats) ||
+        !expect(merged.rgba == baked.rgba, "baked vertex page preserves exact linear HDR output"))
+    {
+        return false;
+    }
     const auto clusters = left.meshlets->meshlets.size() + right.meshlets->meshlets.size();
     return expect(direct_stats.draw_calls == 2 && merged_stats.meshlet_candidate_pairs == clusters &&
                       !merged_stats.meshlet_budget_fallbacks,
@@ -841,11 +855,16 @@ int test()
     // for the cross-mesh draw with its adjacent right mesh on the same vertex page.
     const auto left_triangle = triangle("meshes/submission-left-triangle", -.625F, 25, 1);
     const auto right_triangle = triangle("meshes/submission-right-triangle", .625F, 1, 63);
+    auto baked_left = left_triangle;
+    baked_left.path += "-baked";
+    baked_left.static_render = std::make_unique<schema::MeshStaticRenderDataT>();
     const auto left_probes = probes("lighting/submission-left", true);
     const auto right_probes = probes("lighting/submission-right", false);
     if (!(services.initialize(config) && services.prepare_builtins()) ||
         !world.initialize(config) || !window.initialize(config) || !renderer.initialize(config) ||
-        !fixture.add(geometry) || !fixture.add(left_triangle) || !fixture.add(right_triangle) ||
+        !mesh_storage::bake_static_render_data(baked_left, *baked_left.static_render) ||
+        !fixture.add(baked_left) || !fixture.add(geometry) ||
+        !fixture.add(left_triangle) || !fixture.add(right_triangle) ||
         !fixture.add(left_probes) || !fixture.add(right_probes) ||
         !services.publish_and_load(fixture.catalog, {{"content", fixture.root}}))
     {
