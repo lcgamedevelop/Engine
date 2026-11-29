@@ -453,6 +453,38 @@ bool codec_tests()
         }
     }
 
+    auto array_shader =
+        test_support::builtin<ShaderResourceCodec>("builtin://shaders/pbr-emission-array");
+    const auto shader_entry =
+        std::ranges::find_if(builtin_resource_catalog().entries, [&](const auto& entry)
+                             { return array_shader && entry->path == array_shader->path; });
+    if (shader_entry == builtin_resource_catalog().entries.end())
+    {
+        return false;
+    }
+    ShaderResource array_shader_resource(**shader_entry, std::move(*array_shader));
+    schema::MaterialDataT fallback;
+    fallback.type_path = "fallback.material";
+    fallback.shader_guid = array_shader_resource.info().guid;
+    fallback.shader_path = array_shader_resource.info().path;
+    auto& field = fallback.parameters.emplace_back(std::make_unique<schema::MaterialParameterT>());
+    field->name = "atlasEmissionLayer";
+    const Resource* only_dependency = &array_shader_resource;
+    const auto accepts_layer = [&](float layer)
+    {
+        schema::FloatValueT scalar;
+        scalar.value = layer;
+        field->value.Set(scalar);
+        return MaterialResourceCodec().validate_dependencies(MaterialResource({}, fallback),
+                                                             {&only_dependency, 1}, message);
+    };
+    if (!expect(accepts_layer(0) && accepts_layer(1) && !accepts_layer(2) && !accepts_layer(0.5F) &&
+                    !accepts_layer(-1),
+                "material layer overrides respect the actual shader fallback texture bounds"))
+    {
+        return false;
+    }
+
     schema::ShaderDataT sampler_boundary(*builtin_shader);
     sampler_boundary.samplers.resize(1);
     sampler_boundary.samplers.front()->stage = 4;

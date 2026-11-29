@@ -517,6 +517,13 @@ const BuiltinDefinitions& builtin_definitions()
 
 } // namespace
 
+std::uint32_t resource_detail::builtin_texture_layers(std::string_view path)
+{
+    const auto& textures = builtin_definitions().textures;
+    const auto it = std::ranges::find(textures, path, &schema::TextureDataT::path);
+    return it == textures.end() ? 0U : it->array_layers;
+}
+
 bool resource_detail::builtin_candidate(std::string_view guid, std::unique_ptr<Resource>& output)
 {
     ENGINE_PROFILE_FUNCTION();

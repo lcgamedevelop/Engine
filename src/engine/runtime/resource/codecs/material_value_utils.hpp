@@ -8,10 +8,35 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 namespace engine::resource_codec_detail
 {
+
+inline bool valid_array_layer(float layer, std::uint32_t layer_count)
+{
+    return layer_count >= 2 && layer >= 0 && layer < layer_count && std::floor(layer) == layer;
+}
+
+inline bool valid_array_binding(const schema::ShaderSamplerT& sampler,
+                                const schema::MaterialDataT& material, std::uint32_t layer_count)
+{
+    if (sampler.array_layer_parameter.empty())
+    {
+        return true;
+    }
+    const auto found = std::ranges::find_if(material.parameters, [&](const auto& parameter)
+    {
+        return parameter->name == sampler.array_layer_parameter;
+    });
+    if (found == material.parameters.end())
+    {
+        return valid_array_layer(0, layer_count);
+    }
+    const auto* selected = (*found)->value.AsFloatValue();
+    return selected && valid_array_layer(selected->value, layer_count);
+}
 
 // The standard built-in PBR surface is currently the only owner of this capability.
 // Custom Shader declarations keep their own parameter semantics.

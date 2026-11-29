@@ -507,6 +507,10 @@ bool test()
         !material.set_float("hexTilingEnabled", 1) || !capture(window, renderer, original_hex) ||
         !emissive("builtin://shaders/pbr-emission-array", emission_array.path) ||
         !capture(window, renderer, dark) || !material.set_float("atlasEmissionLayer", 1) ||
+        !expect(!material.set_texture("emissionTexture", checker.path) &&
+                    !material.set_float("atlasEmissionLayer", 0.5F) &&
+                    !material.set_float("atlasEmissionLayer", 2),
+                "invalid array bindings preserve the selected texture and layer") ||
         !capture(window, renderer, array) || !material.set_float("hexTilingEnabled", 1) ||
         !capture(window, renderer, array_hex))
     {

@@ -1,4 +1,5 @@
 #include "runtime/resource/codecs/material_resource_codec.hpp"
+#include "runtime/resource/builtin_resource_candidate.hpp"
 #include "runtime/performance/function_profile.hpp"
 #include "runtime/performance/profiling.hpp"
 #include "runtime/resource/codecs/resource_decode.hpp"
@@ -159,36 +160,43 @@ bool MaterialResourceCodec::validate_dependencies(const Resource& resource,
     }
     const auto* shader = dependency(dependencies, material->shader_guid);
     const auto* definition = resource_detail::data<ShaderResource>(shader);
-    if (!shader || shader->info().path != material->shader_path ||
-        !validate(*material, definition))
+    if (!shader || shader->info().path != material->shader_path || !validate(*material, definition))
     {
         return false;
     }
-    for (const auto& binding : material->textures)
+    for (const auto& sampler : definition->samplers)
     {
-        const auto* texture = dependency(dependencies, binding->texture_guid);
-        const auto* image = resource_detail::data<TextureResource>(texture);
-        if (!image || image->cube_map || texture->info().path != binding->texture_path)
+        const auto binding = std::ranges::find_if(material->textures, [&](const auto& item)
+                                                  { return item->name == sampler->name; });
+        const schema::TextureDataT* image = nullptr;
+        if (binding != material->textures.end())
         {
-            return false;
-        }
-        const auto sampler = std::ranges::find_if(definition->samplers, [&](const auto& item)
-        { return item->name == binding->name; });
-        const auto& layer_name = (*sampler)->array_layer_parameter;
-        if (!layer_name.empty() && image->array_layers < 2)
-        {
-            return false;
-        }
-        if (!layer_name.empty())
-        {
-            const auto field = std::ranges::find_if(material->parameters, [&](const auto& item)
-            { return item->name == layer_name; });
-            const float layer = field == material->parameters.end()
-                                    ? 0.0f : (*field)->value.AsFloatValue()->value;
-            if (std::floor(layer) != layer || layer < 0 || layer >= image->array_layers)
+            const auto* texture = dependency(dependencies, (*binding)->texture_guid);
+            image = resource_detail::data<TextureResource>(texture);
+            if (!image || image->cube_map || texture->info().path != (*binding)->texture_path)
             {
                 return false;
             }
+        }
+        if (sampler->array_layer_parameter.empty())
+        {
+            continue;
+        }
+        const auto field =
+            std::ranges::find_if(material->parameters, [&](const auto& item)
+                                 { return item->name == sampler->array_layer_parameter; });
+        if (!image && field == material->parameters.end())
+        {
+            continue; // The shader has already validated its default texture and zero layer.
+        }
+        const float layer =
+            field == material->parameters.end() ? 0.0f : (*field)->value.AsFloatValue()->value;
+        const auto count =
+            image ? image->array_layers
+                  : resource_detail::builtin_texture_layers(sampler->default_texture);
+        if (!resource_codec_detail::valid_array_layer(layer, count))
+        {
+            return false;
         }
     }
     return true;

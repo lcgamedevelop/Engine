@@ -1,4 +1,5 @@
 #include "runtime/resource/codecs/shader_resource_codec.hpp"
+#include "runtime/resource/builtin_resource_candidate.hpp"
 #include "runtime/performance/function_profile.hpp"
 #include "runtime/performance/profiling.hpp"
 #include "runtime/resource/codecs/resource_decode.hpp"
@@ -257,7 +258,11 @@ bool ShaderResourceCodec::validate_dependencies(const Resource& resource, Resour
         const auto* texture = dependency(dependencies, sampler->default_texture);
         const auto* data = resource_detail::data<TextureResource>(texture);
         if (!data || data->cube_map ||
-            (!sampler->array_layer_parameter.empty() && data->array_layers < 2) || !declares(resource, texture->info().guid))
+            (!sampler->array_layer_parameter.empty() &&
+             (data->array_layers < 2 ||
+              data->array_layers !=
+                  resource_detail::builtin_texture_layers(sampler->default_texture))) ||
+            !declares(resource, texture->info().guid))
         {
             error = "Invalid shader default texture";
             return false;
