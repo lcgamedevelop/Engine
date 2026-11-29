@@ -66,9 +66,9 @@ android {
         }
     }
     androidResources {
-        def textureRules = providers.gradleProperty('engineStoredTextureRules')
-        if (textureRules.isPresent()) {
-            def selected = providers.fileContents(layout.projectDirectory.file(textureRules.get()))
+        def assetRules = providers.gradleProperty('engineStoredAssetRules')
+        if (assetRules.isPresent()) {
+            def selected = providers.fileContents(layout.projectDirectory.file(assetRules.get()))
                 .asText.get().readLines().drop(1)
             noCompress.addAll(selected)
         }

@@ -261,13 +261,25 @@ class PrepareAndroidAssetsTest(unittest.TestCase):
         self.entries[-1]["path"] = "packs/group"
         self.entries.append(resource_entry(b"fixture JS", 9))
         self.write_resources()
-        rules = self.root / "apk-texture-store.txt"
-        self.assertEqual(build.stored_texture_paths(self.source, rules), [self.entries[0]["path"]])
+        rules = self.root / "apk-asset-store.txt"
+        self.assertEqual(build.stored_asset_paths(self.source, rules), [self.entries[0]["path"]])
         with mock.patch.object(build, "store_chunked_texture", side_effect=AssertionError):
-            self.assertEqual(build.stored_texture_paths(self.source, rules), [self.entries[0]["path"]])
+            self.assertEqual(build.stored_asset_paths(self.source, rules), [self.entries[0]["path"]])
         self.entries = self.entries[1:]
         self.write_resources()
-        self.assertEqual(build.stored_texture_paths(self.source, rules), [])
+        self.assertEqual(build.stored_asset_paths(self.source, rules), [])
+
+    def test_apk_stores_zstd_mesh_files_only(self):
+        # Standard Zstandard frame containing one raw "abc" block.
+        compressed = bytes.fromhex("28 b5 2f fd 20 03 19 00 00 61 62 63")
+        self.entries = [resource_entry(b"game"), *[
+            resource_entry(payload, idx, kind=3, path=f"models/m{idx}", module="")
+            for idx, payload in enumerate((compressed, b"plain mesh", compressed), start=2)
+        ]]
+        self.entries[-1]["path"] = "packs/group"
+        self.write_resources()
+        actual = build.stored_asset_paths(self.source, self.root / "apk-asset-store.txt")
+        self.assertEqual(actual, [self.entries[1]["path"]])
 
     def test_skip_native_checks_the_project_assets_in_the_apk(self):
         self.prepare()

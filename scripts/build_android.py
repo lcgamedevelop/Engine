@@ -134,19 +134,28 @@ def store_chunked_texture(path, entry):
         return compressed_size * 100 >= len(data) * 99
 
 
-def stored_texture_paths(assets, rules):
+def store_precompressed_asset(path, entry):
+    if entry["kind"] == 3:
+        # ERS2 stays readable; the mesh payload can be one independent Zstandard frame.
+        with path.open("rb") as stream:
+            stream.seek(entry["header_size"])
+            return stream.read(4) == bytes.fromhex("28 b5 2f fd")
+    return store_chunked_texture(path, entry)
+
+
+def stored_asset_paths(assets, rules):
     snapshot = read_catalog(assets)
-    fingerprint = hashlib.sha256(b"android-texture-store-v1:" + snapshot).hexdigest()
+    fingerprint = hashlib.sha256(b"android-asset-store-v2:" + snapshot).hexdigest()
     if rules.is_file():
         cached = rules.read_text(encoding="utf-8").splitlines()
         if cached and cached[0] == fingerprint:
             return cached[1:]
     paths = []
     for entry in parse_catalog(snapshot):
-        if (entry["kind"] == 6 and entry["path"] == "gen/" + entry["guid"]
+        if (entry["kind"] in (3, 6) and entry["path"] == "gen/" + entry["guid"]
                 and entry["offset"] == 0):
             path = safe_file(assets, entry["path"])
-            if path.stat().st_size == entry["size"] and store_chunked_texture(path, entry):
+            if path.stat().st_size == entry["size"] and store_precompressed_asset(path, entry):
                 paths.append(entry["path"])
     paths.sort()
     # The Android build lock serializes writers. Never publish a partial cache on interruption.
@@ -203,9 +212,9 @@ def package(args, project, android, asset_builder, gradle):
         "-PengineFullscreen=" + str(android["fullscreen"]).lower(),
     ]
     native_directory = ROOT / "build" / preset / "android"
-    rules = native_directory / "apk-texture-store.txt"
-    stored_paths = stored_texture_paths(native_directory / "assets", rules)
-    options.append("-PengineStoredTextureRules=" + str(rules))
+    rules = native_directory / "apk-asset-store.txt"
+    stored_paths = stored_asset_paths(native_directory / "assets", rules)
+    options.append("-PengineStoredAssetRules=" + str(rules))
     task = ":app:assemble" + args.config.title()
     if args.unsigned_bundle:
         source = ROOT / "build/android-gradle/play/outputs/bundle/release/app-release.aab"
@@ -241,7 +250,7 @@ def package(args, project, android, asset_builder, gradle):
                               if item.compress_type == zipfile.ZIP_STORED}
             for relative in stored_paths:
                 if "assets/" + relative not in stored_entries:
-                    raise ValueError(f"APK did not store the precompressed texture: {relative}")
+                    raise ValueError(f"APK did not store the precompressed resource: {relative}")
         if args.skip_native:
             # CMake can select the next project before its resource build succeeds.
             catalog = cached_project / "cache/build/android/catalog.bin"
