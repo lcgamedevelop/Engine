@@ -130,6 +130,16 @@ void RenderSystem::publish_geometry(MeshRenderer prepared, MeshRenderer target) 
         outgoing.key() = from;
         resources.mesh_index.insert(std::move(outgoing));
     }
+    if (preparation_)
+    {
+        for (const auto id : {from.entity, to.entity})
+        {
+            if (preparation_->pending_materials.contains(id))
+            {
+                preparation_->queue_material(id, nullptr);
+            }
+        }
+    }
 }
 
 SceneWorkState RenderSystem::prepare_scope(SceneScopeId id, const SceneWorkBudget& budget,
