@@ -383,9 +383,12 @@ bool RenderSystem::draw_scene(Camera view_camera, const RenderSettings& renderin
     auto& hdr = resources.targets().hdr_post_process;
     const bool msaa_depth = config_.msaa_samples > 1 && hdr.has_opaque_depth_target() &&
                             render_detail::can_submit_opaque_depth(resources.frame_data, list);
+    const bool cache_ao_depth = !rendering.ssr_enabled && rendering.ao_enabled &&
+                                render_detail::can_submit_opaque_depth(resources.frame_data, list);
     const auto surface_revision =
-        draw.surface_writes_depth ? surface.identify_depth(draw, resources.frame_data, list, true)
-                                  : 0;
+        draw.surface_writes_depth || cache_ao_depth
+            ? surface.identify_depth(draw, resources.frame_data, list, true)
+            : 0;
     const bool reuse_surface = surface.has_surface(surface_revision);
     ENGINE_PROFILE_PLOT("Render.surfaceReused", static_cast<std::int64_t>(reuse_surface));
     const render_detail::SceneGraphKey key{draw.surface_writes_depth,

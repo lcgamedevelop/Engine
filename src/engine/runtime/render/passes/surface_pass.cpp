@@ -119,9 +119,10 @@ bgfx::TextureHandle SurfacePass::depth() const noexcept
 }
 
 std::uint64_t SurfacePass::identify_depth(const SceneDrawView& draw, const RenderFrameData& frame,
-                                          const ViewDrawList& list, bool include_surface)
+                                          const ViewDrawList& list, bool before_submission)
 {
     ENGINE_PROFILE_ZONE("Render.sceneDepthInputs");
+    const bool include_surface = before_submission && material_surface_;
     auto& inputs = candidate_inputs_;
     inputs.clear();
     const auto append_floats = [&](std::span<const float> values)
@@ -144,7 +145,7 @@ std::uint64_t SurfacePass::identify_depth(const SceneDrawView& draw, const Rende
     }
     append_floats({draw.view, 16});
     append_floats({draw.projection, 16});
-    inputs.insert(inputs.end(), {include_surface, frame.world_epoch, depth().idx, width_, height_,
+    inputs.insert(inputs.end(), {before_submission, include_surface, frame.world_epoch, depth().idx, width_, height_,
                                  draw.max_anisotropy, draw.frustum_culling_enabled,
                                  list.opaque.size(), list.batches.size()});
     for (const auto& batch : list.batches)
@@ -157,7 +158,7 @@ std::uint64_t SurfacePass::identify_depth(const SceneDrawView& draw, const Rende
         {
             inputs.push_back(list.meshlet_result_revision);
         }
-        if (include_surface)
+        if (before_submission)
         {
             const auto& range = batch.meshlets;
             inputs.insert(inputs.end(), {batch.key.state, range.first_command, range.command_count,
@@ -168,8 +169,13 @@ std::uint64_t SurfacePass::identify_depth(const SceneDrawView& draw, const Rende
                 batch.items.size() > 1)
             {
                 const auto& first = list.opaque[batch.items.front()];
-                const auto* program = frame.meshes[first.mesh].gpu->materials[first.slot].program;
-                if (bgfx::isValid(program->instanced_surface_program))
+                const auto& material = frame.meshes[first.mesh].gpu->materials[first.slot];
+                const auto& program = *material.program;
+                const auto instance_program =
+                    include_surface ? program.instanced_surface_program
+                    : material.solid_depth ? program.instanced_solid_depth_program
+                                           : program.instanced_depth_program;
+                if (bgfx::isValid(instance_program))
                 {
                     transient_instances_ += static_cast<std::uint32_t>(batch.items.size());
                 }
@@ -217,7 +223,7 @@ std::uint64_t SurfacePass::identify_depth(const SceneDrawView& draw, const Rende
                       {mesh.gpu->node_id, mesh.gpu->instance_id, mesh.gpu->revision,
                        item.geometry->position_buffer_index(), item.geometry->first_vertex(),
                        item.geometry->index_buffer(item.lod).idx, item.slot, item.lod, item.first,
-                       item.count, !include_surface && item.instanced_transform,
+                       item.count, !before_submission && item.instanced_transform,
                        material.program->depth_program.idx,
                        static_cast<std::uint64_t>(material.cull), material.values.size(),
                        material.samplers.size(), mesh.gpu->textures.size()});
@@ -246,7 +252,7 @@ std::uint64_t SurfacePass::identify_depth(const SceneDrawView& draw, const Rende
 void SurfacePass::reserve_cached_instances() const
 {
     // Preserve later draws' transient capacity and hence their instanced vertex variant.
-    // can_combine_depth already checked space for both passes at this point in the frame.
+    // The coverage check verified space for both passes at this point in the frame.
     if (transient_instances_)
     {
         bgfx::InstanceDataBuffer unused{};

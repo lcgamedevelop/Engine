@@ -1016,6 +1016,33 @@ int test()
     {
         return 1;
     }
+    const auto& caps = *bgfx::getCaps();
+    if ((caps.supported & BGFX_CAPS_COMPUTE) && caps.limits.maxComputeBindings >= 8 &&
+        caps.limits.maxTextureLayers >= 4)
+    {
+        screen_effects.ao_enabled = true;
+        SceneCaptureImage first_ao, reused_ao;
+        if (!post.set_settings(screen_effects) || !frames(window, renderer, 1) ||
+            !expect(has_view(render_detail::ambient_occlusion_depth_view),
+                    "Enabling AO renders its initial scene depth") ||
+            !capture(window, renderer, first_ao, ssr_stats) ||
+            !expect(!has_view(render_detail::ambient_occlusion_depth_view),
+                    "Stable AO imports scene depth with SSR disabled") ||
+            !first_material.set_float("alphaCutoff", 0.75F))
+        {
+            return 1;
+        }
+        if (!frames(window, renderer, 1) ||
+            !expect(has_view(render_detail::ambient_occlusion_depth_view),
+                    "A material coverage edit refreshes the retained AO depth") ||
+            !first_material.set_float("alphaCutoff", 0.0F) ||
+            !capture(window, renderer, reused_ao, ssr_stats) ||
+            !pixels(first_ao, reused_ao, "Restoring coverage restores AO-only depth"))
+        {
+            return 1;
+        }
+        screen_effects.ao_enabled = false;
+    }
     screen_effects.ssr_enabled = true;
     if (!post.set_settings(screen_effects) || !frames(window, renderer, 1) ||
         !expect(has_view(render_detail::surface_view) &&
@@ -1034,7 +1061,6 @@ int test()
     {
         return 1;
     }
-    const auto& caps = *bgfx::getCaps();
     if (caps.limits.maxFBAttachments >= 4 && caps.limits.maxTextureSamplers >= 10 &&
         bgfx::isTextureValid(0, false, 3, bgfx::TextureFormat::RGBA16F, BGFX_TEXTURE_RT) &&
         bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::RGBA32F, 0))

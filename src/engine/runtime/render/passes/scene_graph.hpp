@@ -203,7 +203,10 @@ private:
     if (key.reuse_surface)
     {
         *next_input++ = R::surface_depth;
-        *next_input++ = R::material_surface;
+        if (key.ssr)
+        {
+            *next_input++ = R::material_surface;
+        }
     }
     else if (key.combined_depth)
     {
