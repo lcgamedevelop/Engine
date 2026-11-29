@@ -1,5 +1,6 @@
 #include "runtime/resource/codecs/mesh_resource_codec.hpp"
 #include "runtime/performance/function_profile.hpp"
+#include "runtime/performance/memory_profiling.hpp"
 #include "runtime/performance/profiling.hpp"
 #include "runtime/resource/codecs/resource_decode.hpp"
 
@@ -9,6 +10,9 @@
 #include "runtime/resource/types/skeleton_resource.hpp"
 #include "runtime/utils/mesh_utils.hpp"
 
+#include <zstd.h>
+
+#include <memory>
 #include <utility>
 
 namespace engine
@@ -95,11 +99,38 @@ bool MeshResourceCodec::decode(const schema::AssetEntryT& entry, ByteView payloa
         error = "Resource output must be empty";
         return false;
     }
-    if (entry.kind != ResourceType::asset_kind || payload.empty() ||
-        payload.size() > 64U * 1024U * 1024U)
+    constexpr std::size_t max_payload = 64U * 1024U * 1024U;
+    if (entry.kind != ResourceType::asset_kind || payload.empty() || payload.size() > max_payload)
     {
         error = "Invalid resource kind or payload size";
         return false;
+    }
+    // The Zstd magic cannot be a valid root offset in a bounded mesh FlatBuffer.
+    ByteBuffer expanded;
+    memory_profile::Allocation expanded_tracking;
+    if (payload.size() >= sizeof(std::uint32_t) &&
+        flatbuffers::ReadScalar<std::uint32_t>(payload.data()) == ZSTD_MAGICNUMBER)
+    {
+        const auto size = ZSTD_getFrameContentSize(payload.data(), payload.size());
+        if (size == 0 || size > max_payload ||
+            ZSTD_findFrameCompressedSize(payload.data(), payload.size()) != payload.size())
+        {
+            error = "Invalid compressed mesh frame or expanded size";
+            return false;
+        }
+        // A decode worker may service many independent meshes during a scene load.
+        thread_local const std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> decoder(
+            ZSTD_createDCtx(), ZSTD_freeDCtx);
+        expanded.resize(static_cast<std::size_t>(size));
+        expanded_tracking.track(memory_profile::Pool::resource_decode, expanded.data(),
+                                expanded.capacity());
+        if (!decoder || ZSTD_decompressDCtx(decoder.get(), expanded.data(), expanded.size(),
+                                            payload.data(), payload.size()) != size)
+        {
+            error = "Cannot decompress mesh payload";
+            return false;
+        }
+        payload = expanded;
     }
     if (!resource_decode_detail::verify_flatbuffer(payload, schema::VerifyMeshDataBuffer,
                                                    "Invalid Mesh FlatBuffer", error))

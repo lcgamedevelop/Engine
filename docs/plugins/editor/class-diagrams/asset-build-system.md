@@ -88,3 +88,5 @@ classDiagram
 - 构造为 `explicit`，构造、析构和关闭钩子为 `noexcept`；析构和钩子标注 `override`，状态与查询返回标注 `[[nodiscard]]`。删除复制与移动；不重写空更新钩子，不用异常表达失败。
 
 MCP 只借用并调用本系统；工具约定见[资源构建说明](../resource-build.md#工具入口)。
+
+Mesh 实体可在构建清单中选择原生或独立 Zstd 帧存储。构建插件负责编码与目录重算，已有 MeshResourceCodec 负责按实体解压并校验网格。设置与字节边界见[项目资源构建](../resource-build.md#网格的无损存储)。

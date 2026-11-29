@@ -53,6 +53,12 @@ keep = []
 
 业务只使用逻辑资源名；Windows 的程序旁 `assets/` 和 Android 的 APK `assets/` 都是宿主映射的内置内容根。`gen/`、`packs/` 和平台部署位置由构建与导出工具维护，不进入业务引用。打包不携带 SQLite、源 meta、项目设置或仅编辑器资源。
 
+## 网格的无损存储
+
+在 `[common]` 中设置 `mesh_storage = "zstd"`，项目资源构建插件对选入运行目录的 Mesh 单独使用 Zstd level 3 压缩。缺省值 `"native"` 使用原生导入产物。仅在 Android 启用时可在同一表中设置 `mesh_storage_overrides = { android = "zstd" }`，平台专用值覆盖通用值。散文件和合并包共享该设置；压缩后体积更小的 Mesh 写为单个包含原始长度的标准 Zstd 帧，其余保留原始 EMS2 FlatBuffer。
+
+每个 Mesh 保留 GUID、材质引用与骨架依赖。目录中的长度、范围和哈希覆盖实际存储的实体。运行时在 Mesh 解码入口核对单帧边界和声明的展开长度（上限 64 MiB），解压后沿用网格结构、内容和依赖校验。模型导入参数 `optimize_mesh` 独立控制 CPU 常驻网格流的紧凑布局。
+
 ## 原生纹理的无损存储
 
 在项目打包清单的 `[common]` 表中设置 `texture_storage`，对本次选中的散文件和合并包都生效。缺省值 `"native"` 直接使用导入产物。要启用无损压缩，可在 `[[common.items]]` 之前加入以下配置。

@@ -3,6 +3,7 @@
 #include "plugins/editor/asset_build/asset_build_system.hpp"
 #include "runtime/engine_config.hpp"
 #include "runtime/resource/builtin_resources.hpp"
+#include "runtime/resource/codecs/mesh_resource_codec.hpp"
 #include "runtime/resource/resource_system.hpp"
 #include "runtime/schema/shader_generated.h"
 #include "runtime/task/task_system.hpp"
@@ -63,11 +64,10 @@ std::string material(double roughness)
            std::to_string(roughness) + "\n";
 }
 
-std::string manifest(std::string storage_override = {})
+std::string manifest(std::string storage_override = {}, std::string common_settings = {})
 {
-    return "[common]\noutput = \"cache/build/game\"\n"
-           "[[common.items]]\nname = \"main\"\nstorage = \"package\"\n" +
-           storage_override +
+    return "[common]\noutput = \"cache/build/game\"\n" + common_settings +
+           "[[common.items]]\nname = \"main\"\nstorage = \"package\"\n" + storage_override +
            "roots = [\"main.scene\"]\n"
            "[[common.items]]\nname = \"extra\"\nstorage = \"files\"\nroots = [\"message.txt\"]\n";
 }
@@ -173,6 +173,39 @@ bool build(engine::plugins::asset_build::AssetBuildSystem& builder, const Fixtur
         return false;
     }
     return true;
+}
+
+bool check_mesh_storage(const engine::ResourceCatalog& catalog, const std::filesystem::path& output,
+                        bool compressed)
+{
+    const auto* entry = catalog.find("00000000-0000-4000-8000-000000000005");
+    engine::ByteBuffer plain, packed;
+    if (!entry || !engine::builtin_resource_payload(entry->guid, plain) ||
+        !engine::ResourceSystem::read_resource(catalog, {{"content", output}}, entry->guid, packed))
+    {
+        return false;
+    }
+    if (!compressed)
+    {
+        return packed == plain;
+    }
+    engine::MeshResourceCodec codec;
+    std::unique_ptr<engine::Resource> original, decoded, invalid;
+    std::string error;
+    if (packed.size() >= plain.size() || !codec.decode(*entry, plain, original, error) ||
+        !codec.decode(*entry, packed, decoded, error) || !codec.validate_data(*decoded, error) ||
+        *engine::resource_detail::data<engine::MeshResource>(original.get()) !=
+            *engine::resource_detail::data<engine::MeshResource>(decoded.get()))
+    {
+        return false;
+    }
+    packed.push_back(std::byte{0});
+    if (codec.decode(*entry, packed, invalid, error) || invalid)
+    {
+        return false;
+    }
+    packed.resize(packed.size() - 2);
+    return !codec.decode(*entry, packed, invalid, error) && !invalid;
 }
 
 bool tests()
@@ -313,17 +346,20 @@ bool tests()
         return false;
     }
     const auto settings = fixture.root / "settings/editor-resource-build.toml";
-    if (!expect(write(settings, manifest("storage_overrides = { android = \"files\" }\n")) &&
+    if (!expect(write(settings, manifest("storage_overrides = { android = \"files\" }\n",
+                                         "mesh_storage_overrides = { android = \"zstd\" }\n")) &&
                     build(builder, fixture, {"main"}, "android") &&
                     engine::ResourceSystem::read_catalog(output, catalog) &&
                     catalog.find(scene_guid)->location->path == std::string("gen/") + scene_guid &&
                     catalog.find(material_guid)->location->path ==
                         std::string("gen/") + material_guid &&
-                    builder.last_build().package_count == 1,
+                    builder.last_build().package_count == 1 &&
+                    check_mesh_storage(catalog, output, true),
                 "target storage override applies to the complete project dependency closure") ||
         !expect(build(builder, fixture, {"main"}) &&
                     engine::ResourceSystem::read_catalog(output, catalog) &&
                     catalog.data().target_platform == host_platform &&
+                    check_mesh_storage(catalog, output, host_platform == "android") &&
                     catalog.find(scene_guid)->location->path.starts_with("packs/main-"),
                 "another platform uses the default storage with the same manifest") ||
         !expect(write(settings,

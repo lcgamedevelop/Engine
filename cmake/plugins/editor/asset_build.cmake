@@ -3,6 +3,7 @@ function(engine_configure_asset_build_plugin)
     engine_add_system(plugins/editor asset_build)
     target_sources(engine_asset_build
                    PRIVATE src/engine/plugins/editor/asset_build/builtin_resources.cpp
+                           src/engine/plugins/editor/asset_build/mesh_storage.cpp
                            src/engine/plugins/editor/asset_build/texture_storage.cpp)
     target_include_directories(engine_asset_build PRIVATE "${PROJECT_SOURCE_DIR}/src/engine")
     target_include_directories(engine_asset_build SYSTEM PRIVATE ${_toml_includes})
