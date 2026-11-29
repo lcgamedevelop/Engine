@@ -6,6 +6,7 @@
 #include "runtime/utils/mesh_utils.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -99,6 +100,135 @@ void write_static_attribute(const render_detail::GpuVertex& vertex, bool white,
                 sizeof(vertex.lightmap_texcoord));
 }
 
+namespace
+{
+using Basis = std::array<float, 7>;
+
+Basis source_basis(const schema::MeshDataT& mesh, std::size_t index)
+{
+    const auto& v = mesh.vertices[index];
+    const auto t = tangent_count(mesh) ? tangent(mesh, index) : schema::Vec4{0, 0, 0, 1};
+    return {v.nx(), v.ny(), v.nz(), float(t.x()), float(t.y()), float(t.z()), float(t.w())};
+}
+
+void append_corrections(const Basis& source, const render_detail::GpuVertex& vertex,
+                        std::vector<std::uint8_t>& bytes)
+{
+    const auto header = bytes.size();
+    bytes.push_back(0);
+    for (unsigned i = 0; i < source.size(); ++i)
+    {
+        const float target = i < 3 ? vertex.normal[i] : vertex.tangent[i - 3];
+        auto bits = std::bit_cast<std::uint32_t>(source[i]) ^ std::bit_cast<std::uint32_t>(target);
+        if (bits)
+        {
+            bytes[header] |= static_cast<std::uint8_t>(1U << i);
+            while (bits >= 128)
+            {
+                bytes.push_back(static_cast<std::uint8_t>((bits & 127) | 128));
+                bits >>= 7;
+            }
+            bytes.push_back(static_cast<std::uint8_t>(bits));
+        }
+    }
+}
+
+bool apply_correction(std::span<const std::uint8_t>& bytes, float& component)
+{
+    std::uint32_t delta = 0;
+    for (unsigned shift = 0; shift <= 28 && !bytes.empty(); shift += 7)
+    {
+        const auto byte = bytes.front();
+        bytes = bytes.subspan(1);
+        if (shift == 28 && byte > 15)
+        {
+            return false;
+        }
+        delta |= static_cast<std::uint32_t>(byte & 127) << shift;
+        if (byte < 128)
+        {
+            // Flagged lanes encode nonzero values in their shortest unsigned LEB128 form.
+            if (!byte)
+            {
+                return false;
+            }
+            component = std::bit_cast<float>(std::bit_cast<std::uint32_t>(component) ^ delta);
+            return std::isfinite(component);
+        }
+    }
+    return false;
+}
+} // namespace
+
+bool unpack_static_attributes(const schema::MeshDataT& mesh, std::span<std::uint8_t> output,
+                              std::size_t stride) noexcept
+{
+    const auto count = mesh.vertices.size();
+    const bool white = mesh.colors.empty();
+    const auto width = static_attribute_stride(white);
+    const auto valid_count = [count](std::size_t size) { return !size || size == count; };
+    if (!mesh.static_render || count == 0 || !valid_count(tangent_count(mesh)) ||
+        !valid_count(texcoord_count(mesh)) || !valid_count(lightmap_texcoord_count(mesh)) ||
+        !valid_count(mesh.colors.size()) ||
+        (!output.empty() && (stride < width || output.size() < width ||
+                             count - 1 > (output.size() - width) / stride)))
+    {
+        return false;
+    }
+    std::span<const std::uint8_t> cursor(mesh.static_render->basis_corrections);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        if (cursor.empty() || (cursor.front() & 0x80))
+        {
+            return false;
+        }
+        const auto mask = cursor.front();
+        cursor = cursor.subspan(1);
+        auto basis = source_basis(mesh, i);
+        for (unsigned channel = 0; channel < basis.size(); ++channel)
+        {
+            if (mask & (1U << channel))
+            {
+                if (!apply_correction(cursor, basis[channel]))
+                {
+                    return false;
+                }
+            }
+            else if (!std::isfinite(basis[channel]))
+            {
+                return false;
+            }
+        }
+        const auto uv = texcoord_count(mesh) ? texcoord(mesh, i) : schema::Vec2{};
+        const auto uv1 = lightmap_texcoord_count(mesh) ? lightmap_texcoord(mesh, i) : schema::Vec2{};
+        const std::array<float, 2> first{float(uv.x()), float(uv.y())};
+        const std::array<float, 2> second{float(uv1.x()), float(uv1.y())};
+        if (!std::isfinite(first[0]) || !std::isfinite(first[1]) ||
+            !std::isfinite(second[0]) || !std::isfinite(second[1]))
+        {
+            return false;
+        }
+        if (!output.empty())
+        {
+            auto* dst = output.data() + i * stride;
+            std::memcpy(dst, basis.data(), sizeof(basis));
+            std::memcpy(dst + sizeof(basis), first.data(), sizeof(first));
+            if (white)
+            {
+                std::memset(dst + sizeof(basis) + sizeof(first), 0xff, 4);
+            }
+            else
+            {
+                const auto& c = mesh.colors[i];
+                const std::array<float, 4> rgba{c.r(), c.g(), c.b(), c.a()};
+                std::memcpy(dst + sizeof(basis) + sizeof(first), rgba.data(), sizeof(rgba));
+            }
+            std::memcpy(dst + width - sizeof(second), second.data(), sizeof(second));
+        }
+    }
+    return cursor.empty();
+}
+
 bool bake_static_render_data(const schema::MeshDataT& mesh, schema::MeshStaticRenderDataT& output)
 {
     output = {};
@@ -114,8 +244,6 @@ bool bake_static_render_data(const schema::MeshDataT& mesh, schema::MeshStaticRe
     {
         return false;
     }
-    const auto white = mesh.colors.empty();
-    const auto stride = static_attribute_stride(white);
     // Hash canonical index values. Narrow and wide CPU representations of the same
     // topology are both uploaded with the narrowest supported GPU width.
     const auto key = [](MeshIndexView indices)
@@ -134,10 +262,10 @@ bool bake_static_render_data(const schema::MeshDataT& mesh, schema::MeshStaticRe
     {
         output.index_keys.push_back(key(indices(*lod)));
     }
-    output.attributes.resize(packed.size() * stride);
+    output.basis_corrections.reserve(packed.size());
     for (std::size_t i = 0; i < packed.size(); ++i)
     {
-        write_static_attribute(packed[i], white, output.attributes.data() + i * stride);
+        append_corrections(source_basis(mesh, i), packed[i], output.basis_corrections);
     }
     output.minimum = std::make_unique<schema::Vec3>(minimum[0], minimum[1], minimum[2]);
     output.maximum = std::make_unique<schema::Vec3>(maximum[0], maximum[1], maximum[2]);

@@ -30,11 +30,9 @@ bool valid_static_render_data(const schema::MeshDataT& mesh)
     {
         return true;
     }
-    const bool white = mesh.colors.empty();
-    const auto stride = mesh_storage::static_attribute_stride(white);
     if (!mesh.skin.empty() || !render->minimum || !render->maximum ||
-        render->attributes.size() % stride != 0 ||
-        render->attributes.size() / stride != mesh.vertices.size())
+        render->basis_corrections.size() < mesh.vertices.size() ||
+        render->index_keys.size() != mesh.lods.size() + 1)
     {
         return false;
     }
@@ -49,7 +47,6 @@ bool valid_static_render_data(const schema::MeshDataT& mesh)
     {
         return false;
     }
-    std::size_t start = 0;
     for (const auto& vertex : mesh.vertices)
     {
         if (vertex.x() < render->minimum->x() || vertex.x() > render->maximum->x() ||
@@ -58,26 +55,8 @@ bool valid_static_render_data(const schema::MeshDataT& mesh)
         {
             return false;
         }
-        for (std::size_t offset = 0; offset < stride; offset += sizeof(float))
-        {
-            std::uint32_t bits;
-            std::memcpy(&bits, render->attributes.data() + start + offset, sizeof(bits));
-            bits = flatbuffers::EndianScalar(bits);
-            if (white && offset == 9 * sizeof(float))
-            {
-                if (bits != UINT32_MAX)
-                {
-                    return false;
-                }
-            }
-            else if ((bits & 0x7f800000U) == 0x7f800000U)
-            {
-                return false;
-            }
-        }
-        start += stride;
     }
-    return true;
+    return mesh_storage::unpack_static_attributes(mesh);
 }
 } // namespace
 
@@ -102,8 +81,8 @@ std::uint64_t resource_detail::Payload<schema::AssetKind::mesh>::cpu_payload_cap
                  bytes(mesh.lightmap_texcoords32);
     if (mesh.static_render)
     {
-        total += bytes(mesh.static_render->attributes) + sizeof(schema::MeshStaticRenderDataT) +
-                 2 * sizeof(schema::Vec3);
+        total += bytes(mesh.static_render->basis_corrections) + bytes(mesh.static_render->index_keys) +
+                 sizeof(schema::MeshStaticRenderDataT) + 2 * sizeof(schema::Vec3);
     }
     for (const auto& lod : mesh.lods)
     {

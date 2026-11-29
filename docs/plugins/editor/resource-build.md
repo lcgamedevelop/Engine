@@ -55,7 +55,7 @@ keep = []
 
 ## 静态网格渲染数据预计算
 
-`[common].mesh_render_data` 可选 `source`（默认）或 `baked`。例如 `mesh_render_data_overrides = { android = "baked" }` 仅对 Android 导出启用预计算。烘焙在正式资源构建中进行，与 `mesh_storage` 的 Zstd 压缩独立。构建器为无蒙皮网格生成静态包围盒和 GPU 属性流。GPU 取用的法线、切线、两套 UV 和颜色都在导出时整理，位置沿用原始顶点。源资源、碰撞与其他 CPU 消费者使用的原始模型数据继续保留。若追加数据会超出单个网格 64 MiB 的展开上限，构建器输出源网格，由运行时准备。
+`[common].mesh_render_data` 可选 `source`（默认）或 `baked`。例如 `mesh_render_data_overrides = { android = "baked" }` 仅对 Android 导出启用预计算。烘焙在正式资源构建中进行，与 `mesh_storage` 的 Zstd 压缩独立。构建器为无蒙皮网格生成静态包围盒、各级 LOD 的索引键，以及从源法线、切线还原 GPU 顶点输入的逐位修正。位置、两套 UV 和颜色直接复用源网格。源资源、碰撞与其他 CPU 消费者使用的原始模型数据继续保留。若追加数据会超出单个网格 64 MiB 的展开上限，构建器输出源网格，由运行时准备。
 
 ## 网格的无损存储
 

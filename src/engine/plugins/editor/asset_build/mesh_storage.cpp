@@ -31,9 +31,8 @@ bool pack_mesh(schema::AssetEntryT& entry, ByteBuffer& entity, bool compress, bo
     if (bake_static && (!input->skin() || input->skin()->size() == 0))
     {
         const auto count = input->vertices()->size();
-        const auto stride =
-            mesh_storage::static_attribute_stride(!input->colors() || input->colors()->size() == 0);
-        if (count <= (maximum - source.size()) / stride)
+        // The smallest possible correction stream uses one mask per vertex.
+        if (count <= maximum - source.size())
         {
             const auto mesh = schema::UnPackMeshData(bytes);
             mesh->static_render = std::make_unique<schema::MeshStaticRenderDataT>();

@@ -81,33 +81,32 @@ bgfx::VertexLayout make_vertex_layout(VertexStorage storage, bool include_positi
     return layout;
 }
 
-void write_static_vertices(const StaticVertexSource& source, bool white,
+bool write_static_vertices(const StaticVertexSource& source, bool white,
                            std::uint8_t* positions, std::size_t position_stride,
                            std::uint8_t* attributes, std::size_t attribute_stride)
 {
     ENGINE_PROFILE_FUNCTION();
     const auto count = source.mesh.vertices.size();
-    const auto attribute_size = mesh_storage::static_attribute_stride(white);
-    if (source.baked && attribute_stride == attribute_size)
-    {
-        std::memcpy(attributes, source.baked->attributes.data(), count * attribute_size);
-    }
     for (std::size_t index = 0; index < count; ++index)
     {
         const auto& input = source.mesh.vertices[index];
         const float position[]{input.x(), input.y(), input.z()};
         std::memcpy(positions + index * position_stride, position, sizeof(position));
-        auto* attribute = attributes + index * attribute_stride;
         if (!source.baked)
         {
-            mesh_storage::write_static_attribute(source.packed[index], white, attribute);
-        }
-        else if (attribute_stride != attribute_size)
-        {
-            std::memcpy(attribute, source.baked->attributes.data() + index * attribute_size,
-                        attribute_size);
+            mesh_storage::write_static_attribute(source.packed[index], white,
+                                                 attributes + index * attribute_stride);
         }
     }
+    const auto width = mesh_storage::static_attribute_stride(white);
+    return !source.baked || (count && mesh_storage::unpack_static_attributes(
+        source.mesh, {attributes, (count - 1) * attribute_stride + width}, attribute_stride));
+}
+
+const bgfx::Memory* transfer_vertices(std::unique_ptr<std::uint8_t[]> data, std::uint32_t bytes)
+{
+    return bgfx::makeRef(data.release(), bytes,
+                         [](void* address, void*) { delete[] static_cast<std::uint8_t*>(address); });
 }
 
 bgfx::VertexLayout position_layout()
@@ -131,16 +130,20 @@ const bgfx::Memory* copy_vertex_data(const StaticVertexSource& source, VertexSto
     const auto attribute_bytes = stride - position_bytes;
     const auto bytes =
         separate ? attribute_offset + source.mesh.vertices.size() * attribute_bytes : source.mesh.vertices.size() * stride;
-    const auto* memory = bgfx::alloc(static_cast<std::uint32_t>(bytes));
+    auto memory = std::make_unique_for_overwrite<std::uint8_t[]>(bytes);
     if (separate)
     {
         const auto end = source.mesh.vertices.size() * position_bytes;
-        std::memset(memory->data + end, 0, attribute_offset - end);
+        std::memset(memory.get() + end, 0, attribute_offset - end);
     }
-    write_static_vertices(source, storage == VertexStorage::static_white, memory->data, separate ? position_bytes : stride,
-                          memory->data + (separate ? attribute_offset : position_bytes),
-                          separate ? attribute_bytes : stride);
-    return memory;
+    if (!write_static_vertices(source, storage == VertexStorage::static_white, memory.get(),
+                               separate ? position_bytes : stride,
+                               memory.get() + (separate ? attribute_offset : position_bytes),
+                               separate ? attribute_bytes : stride))
+    {
+        return nullptr;
+    }
+    return transfer_vertices(std::move(memory), static_cast<std::uint32_t>(bytes));
 }
 } // namespace
 
@@ -203,12 +206,15 @@ bool GpuGeometry::StaticVertexPage::store(const StaticVertexSource& source, std:
     first = range->first;
     const auto count = static_cast<std::uint32_t>(source.mesh.vertices.size());
     constexpr auto position_stride = sizeof(GpuVertex::position);
-    const auto* points = bgfx::alloc(static_cast<std::uint32_t>(count * position_stride));
-    const auto* values = bgfx::alloc(count * attribute_stride_);
-    write_static_vertices(source, white, points->data, position_stride, values->data,
-                          attribute_stride_);
-    bgfx::update(positions, first, points);
-    bgfx::update(attributes, first, values);
+    auto points = std::make_unique_for_overwrite<std::uint8_t[]>(count * position_stride);
+    auto values = std::make_unique_for_overwrite<std::uint8_t[]>(count * attribute_stride_);
+    if (!write_static_vertices(source, white, points.get(), position_stride,
+                               values.get(), attribute_stride_))
+    {
+        return false;
+    }
+    bgfx::update(positions, first, transfer_vertices(std::move(points), count * position_stride));
+    bgfx::update(attributes, first, transfer_vertices(std::move(values), count * attribute_stride_));
     range->first += count;
     range->count -= count;
     if (!range->count)
@@ -491,8 +497,7 @@ bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
     if (baked)
     {
         if (!baked->minimum || !baked->maximum ||
-            baked->attributes.size() != data->vertices.size() *
-                                            mesh_storage::static_attribute_stride(data->colors.empty()))
+            baked->basis_corrections.size() < data->vertices.size())
         {
             return false;
         }
@@ -616,9 +621,13 @@ bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
         }
         if (!use_page)
         {
-            vertices = bgfx::createVertexBuffer(
-                copy_vertex_data(source, storage, stride, attribute_offset), layout,
-                BGFX_BUFFER_COMPUTE_READ);
+            const auto* bytes = copy_vertex_data(source, storage, stride, attribute_offset);
+            if (!bytes)
+            {
+                release();
+                return false;
+            }
+            vertices = bgfx::createVertexBuffer(bytes, layout, BGFX_BUFFER_COMPUTE_READ);
         }
         if (!vertices_ready() || !create_base_indices(mesh_storage::indices(*data), pool,
                                                     pool ? baked->index_keys.front() : 0))

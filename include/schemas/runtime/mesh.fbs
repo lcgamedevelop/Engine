@@ -72,7 +72,7 @@ table MeshLodData {
 }
 
 table MeshStaticRenderData {
-    attributes:[ubyte] (required);
+    basis_corrections:[ubyte] (required);
     minimum:Vec3 (required);
     maximum:Vec3 (required);
     index_keys:[ulong];

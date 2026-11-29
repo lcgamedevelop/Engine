@@ -783,7 +783,7 @@ C++ 限定符：构造为 `explicit` 且 `noexcept`，`world` 默认为 `nullptr
 
 ## 几何、纹理与照明
 
-静态 `GpuGeometry` 上传不含蒙皮的顶点时去掉末尾对齐填充。显式顶点颜色保持 FP32，每顶点 72 字节。缺省白色使用 RGBA8 UNORM 精确表达，每顶点 60 字节。位置、法线、切线、UV 和 Lightmap UV 保持原 FP32 值，索引保持原顺序。蒙皮输入、动态变形顶点及离线捕获使用 80 字节对齐布局。紧凑颜色属性可参照 [WickedEngine 的顶点颜色流](https://github.com/turanszkij/WickedEngine/blob/62d913606e8ee2aa2958e83f7bbb8c07d81ae8c9/WickedEngine/wiScene_Components.cpp#L1142-L1162) 与 [meshoptimizer 的顶点量化](https://meshoptimizer.org/#vertex-quantization)。
+静态 `GpuGeometry` 上传不含蒙皮的顶点时去掉末尾对齐填充。显式顶点颜色保持 FP32，每顶点 72 字节。缺省白色使用 RGBA8 UNORM 精确表达，每顶点 60 字节。位置、法线、切线、UV 和 Lightmap UV 保持原 FP32 值，索引保持原顺序。文件网格启用[静态烘焙](mesh-utils.md#静态网格的-gpu-输入)时，上传直接将法线、切线修正解到目标顶点布局，并从源数据填入位置、颜色和两套 UV。蒙皮输入、动态变形顶点及离线捕获使用 80 字节对齐布局。紧凑颜色属性可参照 [WickedEngine 的顶点颜色流](https://github.com/turanszkij/WickedEngine/blob/62d913606e8ee2aa2958e83f7bbb8c07d81ae8c9/WickedEngine/wiScene_Components.cpp#L1142-L1162) 与 [meshoptimizer 的顶点量化](https://meshoptimizer.org/#vertex-quantization)。
 
 支持两个顶点流时，静态几何在同一 GPU 缓冲内存储连续的 FP32 位置和含法线、切线、颜色及两套 UV 的第二个区间。两段共用同一顶点编号、索引和生命周期。使用实心位置程序的深度绘制只绑定 12 字节步长的位置流。需要材质属性的绘制绑定两个区间。色块和线框从位置区间读取，容量统计包含对齐字节。仅支持单顶点流的设备使用交错布局。[WickedEngine 的独立位置区间](https://github.com/turanszkij/WickedEngine/blob/62d913606e8ee2aa2958e83f7bbb8c07d81ae8c9/WickedEngine/wiScene_Components.cpp#L1004-L1058) · [meshoptimizer 的分流说明](https://meshoptimizer.org/#deinterleaved-geometry)
 

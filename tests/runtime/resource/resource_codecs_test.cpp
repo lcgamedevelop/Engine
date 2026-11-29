@@ -14,6 +14,7 @@
 #include "runtime/schema/movie_generated.h"
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -200,13 +201,18 @@ bool baked_geometry_tests(schema::MeshDataT mesh)
             mesh.colors.assign(mesh.vertices.size(), schema::Color{0.25F, 0.5F, 0.75F, 1});
         }
         mesh.static_render = std::make_unique<MeshStaticRenderDataT>();
+        const auto width = mesh_storage::static_attribute_stride(!colored);
+        const auto stride = width + 12;
+        std::vector<std::uint8_t> bytes(mesh.vertices.size() * stride, 0x5a);
         if (!mesh_storage::bake_static_render_data(mesh, *mesh.static_render) ||
-            !MeshResourceCodec::validate(mesh) || mesh.static_render->attributes.size() !=
-                mesh.vertices.size() * (colored ? 60 : 48))
+            !MeshResourceCodec::validate(mesh) ||
+            mesh.static_render->basis_corrections.size() >= mesh.vertices.size() * width ||
+            !mesh_storage::unpack_static_attributes(mesh, bytes, stride) ||
+            !expect(bytes[width] == 0x5a && bytes.back() == 0x5a,
+                    "static attributes respect interleaved position storage"))
         {
             return false;
         }
-        const auto& bytes = mesh.static_render->attributes;
         const std::array<float, 4> color{0.25F, 0.5F, 0.75F, 1};
         const std::array<std::uint8_t, 4> white{255, 255, 255, 255};
         if (!expect(colored ? std::memcmp(bytes.data() + 36, color.data(), sizeof(color)) == 0
@@ -217,21 +223,42 @@ bool baked_geometry_tests(schema::MeshDataT mesh)
         }
     }
     auto& stream = *mesh.static_render;
-    stream.attributes.pop_back();
-    if (!expect(!MeshResourceCodec::validate(mesh), "a truncated static attribute stream is rejected"))
+    const auto valid = stream.basis_corrections;
+    stream.basis_corrections.pop_back();
+    if (!expect(!MeshResourceCodec::validate(mesh), "a truncated correction stream is rejected"))
     {
         return false;
     }
-    stream.attributes.push_back(0);
-    const auto first_word = std::array<std::uint8_t, 4>{stream.attributes[0], stream.attributes[1],
-                                                       stream.attributes[2], stream.attributes[3]};
-    const std::uint32_t inf = flatbuffers::EndianScalar(std::uint32_t{0x7f800000});
-    std::memcpy(stream.attributes.data(), &inf, sizeof(inf));
-    if (!expect(!MeshResourceCodec::validate(mesh), "infinite baked attributes are rejected"))
+    stream.basis_corrections = valid;
+    stream.basis_corrections.push_back(0);
+    if (!expect(!MeshResourceCodec::validate(mesh), "trailing correction bytes are rejected"))
     {
         return false;
     }
-    std::memcpy(stream.attributes.data(), first_word.data(), first_word.size());
+    for (const std::vector<std::uint8_t>& malformed : std::vector<std::vector<std::uint8_t>>{
+             {0x80}, {1, 0}, {1, 0x81, 0}, {1, 0x80, 0x80, 0x80, 0x80, 0x10}})
+    {
+        stream.basis_corrections = malformed;
+        stream.basis_corrections.resize(malformed.size() + mesh.vertices.size() - 1);
+        if (!expect(!MeshResourceCodec::validate(mesh), "malformed correction mask or word"))
+        {
+            return false;
+        }
+    }
+    stream.basis_corrections = {1};
+    auto delta = std::bit_cast<std::uint32_t>(mesh.vertices.front().nx()) ^ 0x7f800000U;
+    while (delta >= 128)
+    {
+        stream.basis_corrections.push_back(static_cast<std::uint8_t>((delta & 127) | 128));
+        delta >>= 7;
+    }
+    stream.basis_corrections.push_back(static_cast<std::uint8_t>(delta));
+    stream.basis_corrections.resize(stream.basis_corrections.size() + mesh.vertices.size() - 1);
+    if (!expect(!MeshResourceCodec::validate(mesh), "corrections producing infinity are rejected"))
+    {
+        return false;
+    }
+    stream.basis_corrections = valid;
     const auto bounds = *stream.minimum;
     stream.minimum = std::make_unique<schema::Vec3>(std::numeric_limits<double>::quiet_NaN(), 0, 0);
     if (!expect(!MeshResourceCodec::validate(mesh), "nonfinite static bounds are rejected"))
