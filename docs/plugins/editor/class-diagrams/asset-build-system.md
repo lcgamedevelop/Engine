@@ -43,7 +43,7 @@ classDiagram
 ```
 
 - `build()` 是同步操作，返回成功或失败。`project_root` 为已通过项目检查的根目录；`manifest` 默认为空，使用固定的 `settings/editor-resource-build.toml`，非空时必须是相对项目根目录、位于 `settings/` 内的清单路径，拒绝越界。清单缺失、未声明 `[common].items` 或 `items = []` 时选择全部项目资源；显式构建项的 `roots = []` 表示不选项目入口，仍可通过 `keep` 保留资源。
-- `items` 只借用本次调用期间的构建项名称；空列表选择清单全部项。`target_platform` 默认为空，使用宿主平台；显式调用参数决定构建平台，清单不保存平台字段。默认输出为 `cache/build/<platform>`；清单在 `[common]` 与 `[[common.items]]` 中显式指定输出与存储方式。
+- `items` 只借用本次调用期间的构建项名称；空列表选择清单全部项。`target_platform` 默认为空，使用宿主平台；显式调用参数决定构建平台，每组的 `storage` 指定默认物理布局，可用 `storage_overrides` 按这个实际目标选择布局，入口和依赖集合由同一组维护。覆盖表的所有键和值都须有效。默认输出为 `cache/build/<platform>`；清单在 `[common]` 与 `[[common.items]]` 中显式指定输出与存储方式。
 - `ResourceBuildStats` 保存精简运行清单中的资源数、合并包数、本次复用包数、绝对输出根目录和发布版本。导入统计仍由资源管线的 `AssetBuildStats` 保存，二者不重复职责。
 - `last_build()` 返回内部只读借用，下一次成功构建会更新内容；失败保留上一份成功统计。`last_error()` 返回最近失败说明，成功后清空。两者均不得由调用者释放。
 
@@ -88,3 +88,5 @@ classDiagram
 - 构造为 `explicit`，构造、析构和关闭钩子为 `noexcept`；析构和钩子标注 `override`，状态与查询返回标注 `[[nodiscard]]`。删除复制与移动；不重写空更新钩子，不用异常表达失败。
 
 MCP 只借用并调用本系统；工具约定见[资源构建说明](../resource-build.md#工具入口)。
+
+Mesh 实体可在构建清单中选择原生或独立 Zstd 帧存储。构建插件负责编码与目录重算，已有 MeshResourceCodec 负责按实体解压并校验网格。设置与字节边界见[项目资源构建](../resource-build.md#网格的无损存储)。

@@ -62,18 +62,18 @@ FrameGraphPlan ..> FramePassDeclaration : borrows during compile
 
 ## 物理 View 与窗口输出
 
-设备初始化时，`compile_device_views` 将全部 256 个保留 View 作为输出根编译。设备可用 View 数少于 256 时，初始化失败。独立 View 按编号打破平局。每帧清屏阶段通过 `bgfx::setViewOrder` 提交已编译的顺序，当帧逻辑计划决定各 View 是否产生绘制、计算或拷贝。GPU 更新命令及结果回读还遵循 bgfx 自身的帧生命周期。[设备 View 计划](../../../src/engine/runtime/render/render_view_order.cpp) · [渲染入口](../../../src/engine/runtime/render/render_system.cpp)
+设备初始化时，`compile_device_views` 将全部 256 个保留 View 作为输出根编译。设备可用 View 数少于 256 时，初始化失败。独立 View 按编号打破平局。每帧提交输出计划前通过 `bgfx::setViewOrder` 提交已编译的顺序，当帧逻辑计划决定各 View 是否产生绘制、计算或拷贝。GPU 更新命令及结果回读还遵循 bgfx 自身的帧生命周期。[设备 View 计划](../../../src/engine/runtime/render/render_view_order.cpp) · [渲染入口](../../../src/engine/runtime/render/render_system.cpp)
 
-场景的 HDR 输出以及影片合成都写入 `FrameOutput` 的 BGRA8 目标。普通场景和空场景可依次合成 UI、RVT 和 VSM 调试图层。影片帧上传两个或三个 YUV 平面，清屏后绘制影片。两条路线都在 View 202 采样最终图像并呈现，有截图请求时再按请求读取同一份图像。帧类型、可选工作和影片色度平面布局组成 `OutputGraphKey`，用于复用输出计划。[帧输出声明](../../../src/engine/runtime/render/passes/output_graph.hpp) · [窗口目标](../../../src/engine/runtime/render/passes/frame_output.cpp)
+普通帧将场景 HDR 的最终映射、影片或空帧直接写入单采样交换链。场景编码按本帧的实际结果决定是否需要显示背景：全屏 HDR 映射成功提交时省去背景清除，空场景、无相机和未完成映射时保留清除。清除的物理 View 排在场景最终映射和 UI 前。场景和空帧继续在同一目标上合成 UI、RVT 和 VSM 调试图层；影片保持清屏和宽高比。需要截图的帧选择可采样的 BGRA8 目标，View 202 将完整图像呈现，同时截图读取同一份图像。截图目标及呈现资源按需创建，回读完成且普通帧恢复后回收。若无法分配截图目标，本帧直接呈现，符合帧与场景条件的截图请求返回 `readback_unavailable`，后续请求可重新申请。帧类型、可选工作和影片色度平面布局组成 `OutputGraphKey`，用于复用输出计划。[帧输出声明](../../../src/engine/runtime/render/passes/output_graph.hpp) · [窗口目标](../../../src/engine/runtime/render/passes/frame_output.cpp)
 
 ## HDR 与 Bloom 的物理绑定
 
 HDR 使用专用的 `FramePlan` 将逻辑版本落实为本帧纹理槽与固定 View。每个声明支持一个输出根、最多 8 段、16 个版本，每段至多采样两个输入并完整写入一个颜色目标。开启 Bloom 时执行亮区提取、模糊和最终映射，对应 View 135、136、137。关闭时只执行 137，第二采样槽绑定黑色纹理。[HDR 声明](../../../src/engine/runtime/render/passes/hdr_graph.hpp)
 
-缓存键包含输出尺寸、样点数和设备 View 上限，同时匹配通道声明。编译期不可变声明按身份匹配，动态声明按值比较。编译记录每个活跃槽的首次与最后使用点，验证 View 区间以及纹理身份。不同活跃槽须绑定不同的有效纹理。命中缓存而纹理句柄改变时重新校验。执行前绑定必须与本次编译一致。Pass 继续管理实际纹理和 Framebuffer。[图实现](../../../src/engine/runtime/render/render_graph.cpp) · [HDR 绑定与执行测试](../../../tests/runtime/render/render_submission_test.cpp)
+缓存键包含输出尺寸、样点数和设备 View 上限，同时匹配通道声明。编译期不可变声明按身份匹配，动态声明按值比较。编译记录每个活跃槽的首次与最后使用点，验证 View 区间以及纹理身份。作为交换链输出时，根只写入窗口，没有可采样的纹理句柄；其他活跃槽各自绑定独立有效的纹理。命中缓存而纹理句柄改变时重新校验。执行前绑定必须与本次编译一致。Pass 继续管理实际纹理和 Framebuffer。[图实现](../../../src/engine/runtime/render/render_graph.cpp) · [HDR 绑定与执行测试](../../../tests/runtime/render/render_submission_test.cpp)
 
 ## 扩展与验证边界
 
 增加可选阶段时，首先在所属作用域声明输入、输出及副作用，并把改变依赖结构的条件纳入该作用域的缓存键。新增或改变物理 View 时，还要更新设备级依赖。逻辑计划可独立验证裁剪、顺序与错误，实窗验证覆盖完整输出、可选效果及跨帧回读。[主相机声明](../../../src/engine/runtime/render/passes/scene_graph.hpp) · [渲染验证与平台数据](../../testing.md#bistro-全效果渲染图)
 
-全帧通用的子资源访问与瞬态显存分配、异步计算队列、普通帧直接写交换链，以及可跨帧查询的完整图诊断快照属于后续设计。当前物理纹理由各 Pass 分配，窗口沿上述离屏合成路径呈现。新增后端功能的收益需分别核对实际 GPU 命令与对应设备的整帧测量。[bgfx View 语义](https://bkaradzic.github.io/bgfx/bgfx.html#views) · [Filament 的声明与执行](https://github.com/google/filament/blob/414602be0e255ac0045d684d7dd5299d760d0de5/filament/src/fg/FrameGraph.cpp)
+全帧通用的子资源访问与瞬态显存分配、异步计算队列，以及可跨帧查询的完整图诊断快照属于后续设计。当前物理纹理由各 Pass 分配。新增后端功能的收益需分别核对实际 GPU 命令与对应设备的整帧测量。[bgfx View 语义](https://bkaradzic.github.io/bgfx/bgfx.html#views) · [Filament 的声明与执行](https://github.com/google/filament/blob/414602be0e255ac0045d684d7dd5299d760d0de5/filament/src/fg/FrameGraph.cpp)

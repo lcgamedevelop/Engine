@@ -10,6 +10,7 @@
 
 #include "fs_cube_depth.bin.h"
 #include "fs_cube_pbr_opaque.bin.h"
+#include "fs_cube_pbr_opaque_emission_array.bin.h"
 #include "fs_shadow_solid.bin.h"
 #include "fs_terrain_depth.bin.h"
 #include "vs_shadow_instanced.bin.h"
@@ -194,11 +195,15 @@ bool GpuProgram::create(const schema::ShaderDataT& shader)
             }
         }
     }
-    const bool builtin_pbr = path == "builtin://shaders/pbr";
+    const bool emission_array = path == "builtin://shaders/pbr-emission-array";
+    const bool builtin_pbr = emission_array || path == "builtin://shaders/pbr";
     if (builtin_pbr)
     {
-        pbr_opaque_shader =
-            bgfx::createShader(bgfx::copy(fs_cube_pbr_opaque, sizeof(fs_cube_pbr_opaque)));
+        const auto* code = emission_array
+                               ? bgfx::copy(fs_cube_pbr_opaque_emission_array,
+                                            sizeof(fs_cube_pbr_opaque_emission_array))
+                               : bgfx::copy(fs_cube_pbr_opaque, sizeof(fs_cube_pbr_opaque));
+        pbr_opaque_shader = bgfx::createShader(code);
         if (!bgfx::isValid(pbr_opaque_shader))
         {
             return false;

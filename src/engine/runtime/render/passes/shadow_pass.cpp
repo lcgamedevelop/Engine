@@ -378,6 +378,8 @@ bool ShadowPass::draw(const RenderFrameData& frame_data, const RenderSettings& s
                                                }
                                                const auto& path = material.program->path;
                                                return path == "builtin://shaders/pbr" ||
+                                                      path ==
+                                                          "builtin://shaders/pbr-emission-array" ||
                                                       path == "builtin://shaders/unlit" ||
                                                       path == "builtin://shaders/blinn-phong" ||
                                                       path == "builtin://shaders/terrain-pbr" ||

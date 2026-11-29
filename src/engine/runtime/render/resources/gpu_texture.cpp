@@ -111,7 +111,7 @@ basist::transcoder_texture_format transcode_format(bgfx::TextureFormat::Enum for
 }
 } // namespace
 
-std::size_t texture_region_bytes(const PreparedTexture& part, std::uint64_t offset,
+std::size_t texture_region_bytes(const TextureRegion& part, std::uint64_t offset,
                                  std::size_t maximum) noexcept
 {
     ENGINE_PROFILE_FUNCTION();
@@ -136,6 +136,23 @@ std::size_t texture_region_bytes(const PreparedTexture& part, std::uint64_t offs
         return std::min(available, row - column) / unit * unit;
     }
     return available / row * row;
+}
+
+void TextureRegion::advance() noexcept
+{
+    byte_offset += bytes;
+    bytes = texture_region_bytes(*this, byte_offset, SIZE_MAX);
+    if (bytes != 0)
+    {
+        return;
+    }
+    byte_offset = 0;
+    if (++face == (data->cube_map ? 6U : data->array_layers))
+    {
+        face = 0;
+        ++mip;
+    }
+    bytes = texture_region_bytes(*this, 0, SIZE_MAX);
 }
 
 bool PreparedTexture::describe(ResourceLoader* loader, ResourceHandle source,
@@ -251,34 +268,103 @@ bool PreparedTexture::describe(ResourceLoader* loader, ResourceHandle source,
     return true;
 }
 
-bool PreparedTexture::prepare()
+std::size_t PreparedTexture::batch_size(std::size_t available) noexcept
+{
+    initial_image = false;
+    if (mip == 0 && face == 0 && byte_offset == 0 && !data->cube_map && data->array_layers == 1 &&
+        data->encoding == schema::TextureEncoding::native)
+    {
+        // bgfx's raw single-layer 2D initializer takes one tightly packed, mip-major chain.
+        std::size_t total = 0;
+        for (std::size_t mip_index = 0; mip_index < data->subresources.size(); ++mip_index)
+        {
+            const auto& level = data->subresources[mip_index];
+            if (level.mip() != mip_index || level.offset() != total ||
+                level.size() > available - total)
+            {
+                break;
+            }
+            total += level.size();
+            if (level.mip() + 1 == data->mip_count)
+            {
+                initial_image = true;
+                return total;
+            }
+        }
+    }
+
+    constexpr std::size_t max_batch_bytes = 64 * 1024;
+    const auto limit = std::min(available, max_batch_bytes);
+    if (data->encoding != schema::TextureEncoding::native || byte_offset != 0 || bytes >= limit ||
+        bytes != texture_region_bytes(*this, 0, SIZE_MAX))
+    {
+        return bytes;
+    }
+    std::size_t total = bytes;
+    TextureRegion next = *this;
+    next.advance();
+    // Also bound descriptor visits for deep arrays of one-block levels.
+    constexpr unsigned max_subresources = 64;
+    for (unsigned count = 1; count < max_subresources && next.bytes && next.bytes <= limit - total;
+         ++count)
+    {
+        total += next.bytes;
+        next.advance();
+    }
+    return total;
+}
+
+bool PreparedTexture::prepare(std::size_t total_bytes)
 {
     ENGINE_PROFILE_ZONE("Render.texturePrepare");
     auto& data_bytes = pixels.bytes;
     data_bytes.clear();
     view = {};
-    if (!data || bytes == 0)
+    if (!data || bytes == 0 || total_bytes < bytes)
     {
         return false;
     }
-    pixels.resize(bytes);
-    if (data->encoding == schema::TextureEncoding::native)
+    pixels.resize(total_bytes);
+    if (initial_image)
     {
-        const auto found = std::find_if(data->subresources.begin(), data->subresources.end(),
-                                        [this](const auto& part)
-                                        {
-                                            ENGINE_PROFILE_FUNCTION_PROBE();
-                                            return part.mip() == mip && part.face() == face;
-                                        });
-        if (found == data->subresources.end() || byte_offset > found->size() ||
-            bytes > found->size() - byte_offset ||
-            !texture_storage::read_native(*data, found->offset() + byte_offset, data_bytes))
+        if (!texture_storage::read_native(*data, 0, data_bytes))
         {
-            data_bytes.clear();
             return false;
         }
+        // bgfx reserves this raw data prefix for video decoder initialization.
+        // Use ordinary mip updates when genuine texture bytes happen to share the prefix.
+        if (data_bytes.size() >= 4 && std::memcmp(data_bytes.data(), "VDI", 4) == 0)
+        {
+            initial_image = false;
+        }
     }
-    else if (data->encoding == schema::TextureEncoding::basis)
+    else if (data->encoding == schema::TextureEncoding::native)
+    {
+        TextureRegion range = *this;
+        std::span<std::uint8_t> remaining(data_bytes);
+        while (!remaining.empty())
+        {
+            const auto found = std::ranges::find_if(data->subresources, [&](const auto& subresource)
+            {
+                return subresource.mip() == range.mip && subresource.face() == range.face;
+            });
+            if (range.bytes == 0 || range.bytes > remaining.size() ||
+                found == data->subresources.end() || range.byte_offset > found->size() ||
+                range.bytes > found->size() - range.byte_offset ||
+                !texture_storage::read_native(*data, found->offset() + range.byte_offset,
+                                              remaining.first(range.bytes)))
+            {
+                data_bytes.clear();
+                return false;
+            }
+            remaining = remaining.subspan(range.bytes);
+            if (!remaining.empty())
+            {
+                range.advance();
+            }
+        }
+    }
+    else if (data->encoding == schema::TextureEncoding::basis && total_bytes == bytes)
     {
         TextureResourceCodec::initialize_transcoder();
         basist::basisu_transcoder decoder;
@@ -301,8 +387,9 @@ bool PreparedTexture::prepare()
     return true;
 }
 
-bool GpuTexture::create(const PreparedTexture& prepared, GpuMemoryTracker* tracker,
-                        SceneScopeId scope, std::uint64_t scene)
+bool GpuTexture::create(PreparedTexture& prepared, GpuMemoryTracker* tracker,
+                        SceneScopeId scope, std::uint64_t scene,
+                        const std::shared_ptr<std::atomic_uint64_t>& queued_bytes)
 {
     ENGINE_PROFILE_FUNCTION();
     release();
@@ -314,6 +401,39 @@ bool GpuTexture::create(const PreparedTexture& prepared, GpuMemoryTracker* track
     {
         return false;
     }
+    const bgfx::Memory* initial = nullptr;
+    if (prepared.initial_image)
+    {
+        if (!queued_bytes)
+        {
+            return false;
+        }
+        struct QueuedImage
+        {
+            TextureStagingPixels pixels;
+            std::shared_ptr<std::atomic_uint64_t> reserved;
+        };
+        auto owner = std::make_unique<QueuedImage>(std::move(prepared.pixels), queued_bytes);
+        const auto size = static_cast<std::uint32_t>(owner->pixels.bytes.size());
+        initial = bgfx::makeRef(
+            owner->pixels.bytes.data(), size,
+            [](void*, void* storage)
+            {
+                std::unique_ptr<QueuedImage> image(static_cast<QueuedImage*>(storage));
+                const auto bytes = image->pixels.bytes.size();
+                auto reserved = std::move(image->reserved);
+                image.reset();
+                reserved->fetch_sub(bytes, std::memory_order_relaxed);
+            },
+            owner.get());
+        if (!initial)
+        {
+            return false;
+        }
+        queued_bytes->fetch_add(size, std::memory_order_relaxed);
+        owner.release();
+        prepared.view = {};
+    }
     handle =
         data->cube_map
             ? bgfx::createTextureCube(static_cast<std::uint16_t>(data->width), data->mip_count > 1,
@@ -321,7 +441,7 @@ bool GpuTexture::create(const PreparedTexture& prepared, GpuMemoryTracker* track
             : bgfx::createTexture2D(static_cast<std::uint16_t>(data->width),
                                     static_cast<std::uint16_t>(data->height), data->mip_count > 1,
                                     static_cast<std::uint16_t>(data->array_layers), prepared.format,
-                                    prepared.flags);
+                                    prepared.flags, initial);
     if (!bgfx::isValid(handle))
     {
         release();
@@ -446,7 +566,7 @@ bool upload_texture(ResourceLoader& loader, ResourceHandle resource, bgfx::Textu
             prepared.face = face;
             if (!prepared.describe(&loader, resource, *caps,
                                    std::numeric_limits<std::size_t>::max()) ||
-                !prepared.prepare() ||
+                !prepared.prepare(prepared.bytes) ||
                 (!bgfx::isValid(candidate.handle) && !candidate.create(prepared)) ||
                 !candidate.upload(prepared))
             {

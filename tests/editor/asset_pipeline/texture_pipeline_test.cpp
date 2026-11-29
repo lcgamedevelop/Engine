@@ -11,6 +11,7 @@
 #include "runtime/resource/resource_system.hpp"
 #include "runtime/scene/mesh_renderer.hpp"
 #include "runtime/scene/scene.hpp"
+#include "runtime/schema/material_generated.h"
 #include "runtime/schema/texture_generated.h"
 #include "runtime/task/task_system.hpp"
 #include "runtime/task/thread_system.hpp"
@@ -379,6 +380,278 @@ bool shader_dependencies(engine::editor::AssetPipelineSystem& pipeline, const Fi
                   "shader defaults cannot depend on project textures");
 }
 
+bool native_array_layers(editor::AssetPipelineSystem& pipeline, const Fixture& fixture)
+{
+    const auto root = fixture.root / "assets";
+    const auto path = root / "icons.atlas";
+    const std::string sources =
+        "[atlas]\nmode = \"array\"\nfiles = [\"one.png\",\"icons/one.png\"]\n";
+    if (!write(path, sources) || pipeline.build_assets(fixture.root) ||
+        pipeline.last_error().find("native texture storage") == std::string::npos)
+    {
+        return false;
+    }
+    for (const auto* name : {"one.png", "icons/one.png"})
+    {
+        const auto* image = entry(pipeline, name);
+        if (!image ||
+            !write(
+                root / (std::string(name) + ".meta"),
+                meta(image->guid, "texture") +
+                    "\n[texture]\nstorage=\"native\"\nformat=\"auto\"\nmipmaps=true\nsrgb=false\n"))
+        {
+            return false;
+        }
+    }
+    if (!write_image(root / "one.png", blue_png) || !pipeline.build_assets(fixture.root, "android"))
+    {
+        std::fprintf(stderr, "%s\n", pipeline.last_error().c_str());
+        return false;
+    }
+    const auto* page = entry(pipeline, "icons.atlas/pages/0");
+    schema::TextureDataT array;
+    if (!page || !texture(fixture, page->guid, array) || !TextureResourceCodec::validate(array) ||
+        array.width != 4 || array.height != 4 || array.mip_count != 3 || array.array_layers != 2 ||
+        array.srgb || array.format != schema::TextureFormat::etc2 || array.subresources.size() != 6)
+    {
+        return false;
+    }
+    unsigned layer = 0;
+    for (const auto* name : {"icons/one.png", "one.png"})
+    {
+        const auto* original = entry(pipeline, name);
+        schema::TextureDataT source;
+        if (!original || !texture(fixture, original->guid, source) ||
+            source.format != array.format || source.mip_count != array.mip_count)
+        {
+            return false;
+        }
+        for (const auto& mip : source.subresources)
+        {
+            const auto match = std::ranges::find_if(
+                array.subresources, [&](const auto& candidate)
+                { return candidate.mip() == mip.mip() && candidate.face() == layer; });
+            if (match == array.subresources.end() || match->size() != mip.size() ||
+                std::memcmp(array.data.data() + match->offset(), source.data.data() + mip.offset(),
+                            mip.size()) != 0)
+            {
+                return false;
+            }
+        }
+        ++layer;
+    }
+    // Each array input is also a complete single-layer native mip chain.
+    schema::TextureDataT image;
+    const auto* image_entry = entry(pipeline, "icons/one.png");
+    if (!image_entry || !texture(fixture, image_entry->guid, image))
+    {
+        return false;
+    }
+    render_detail::PreparedTexture initial;
+    initial.data = &image;
+    initial.format = bgfx::TextureFormat::ETC2A;
+    initial.bytes = render_detail::texture_region_bytes(initial, 0, SIZE_MAX);
+    const auto image_bytes = image.data.size();
+    if (!expect(initial.batch_size(image_bytes - 1) < image_bytes && !initial.initial_image &&
+                    initial.batch_size(image_bytes) == image_bytes && initial.initial_image &&
+                    initial.prepare(image_bytes) && initial.pixels.bytes == image.data,
+                "a complete image fits exactly in both budgets and preserves every mip"))
+    {
+        return false;
+    }
+    std::memcpy(image.data.data(), "VDI", 4);
+    if (!expect(initial.batch_size(image_bytes) == image_bytes && initial.prepare(image_bytes) &&
+                    !initial.initial_image && initial.pixels.bytes == image.data,
+                "raw texels matching a reserved bgfx prefix retain the individual upload path"))
+    {
+        return false;
+    }
+    // The packed array stores each layer contiguously. GPU uploads iterate layers within each mip.
+    render_detail::PreparedTexture batch;
+    batch.data = &array;
+    batch.format = bgfx::TextureFormat::ETC2A;
+    batch.bytes = render_detail::texture_region_bytes(batch, 0, SIZE_MAX);
+    if (!expect(batch.batch_size(31) == 16 && batch.batch_size(32) == 32 &&
+                    batch.batch_size(65536) == 96 && batch.prepare(96),
+                "native mip batches respect byte budgets and include all array layers"))
+    {
+        return false;
+    }
+    auto remaining = batch.view;
+    render_detail::TextureRegion region = batch;
+    for (unsigned mip = 0; mip < array.mip_count; ++mip)
+    {
+        for (unsigned face = 0; face < array.array_layers; ++face)
+        {
+            const auto source = std::ranges::find_if(array.subresources, [&](const auto& part)
+            { return part.mip() == mip && part.face() == face; });
+            if (!expect(source != array.subresources.end() && region.mip == mip &&
+                            region.face == face && region.byte_offset == 0 &&
+                            region.bytes == source->size() && remaining.size() >= region.bytes &&
+                            std::memcmp(remaining.data(), array.data.data() + source->offset(),
+                                        region.bytes) == 0,
+                        "batched native array bytes retain the original mip and layer"))
+            {
+                return false;
+            }
+            remaining = remaining.subspan(region.bytes);
+            region.advance();
+        }
+    }
+    if (!expect(remaining.empty() && region.bytes == 0 && region.mip == array.mip_count,
+                "batch cursor ends after the final subresource"))
+    {
+        return false;
+    }
+    const auto* atlas_entry = entry(pipeline, "icons.atlas");
+    if (!atlas_entry)
+    {
+        return false;
+    }
+    const auto material_path = root / "lamp.material";
+    const std::string binding = "shader=\"00000000-0000-4000-8000-000000000013\"\n"
+        "[[textures]]\nname=\"emissionTexture\"\natlas=\"" + atlas_entry->guid + "\"\nmember=\"";
+    if (!write(material_path, binding + "one.png\"\n") ||
+        !pipeline.build_assets(fixture.root, "android"))
+    {
+        std::fprintf(stderr, "Material import: %s\n", pipeline.last_error().c_str());
+        return false;
+    }
+    const auto* material_entry = entry(pipeline, "lamp.material");
+    page = entry(pipeline, "icons.atlas/pages/0");
+    ResourceCatalog catalog;
+    ByteBuffer payload;
+    if (!material_entry || !page || material_entry->dependencies.size() != 2 ||
+        std::ranges::find(material_entry->dependencies, page->guid) == material_entry->dependencies.end() ||
+        !ResourceSystem::read_catalog(fixture.root / "cache", catalog) ||
+        !ResourceSystem::read_resource(catalog, {{"content", fixture.root / "cache"}},
+                                       material_entry->guid, payload))
+    {
+        return false;
+    }
+    flatbuffers::Verifier verify(reinterpret_cast<const std::uint8_t*>(payload.data()), payload.size());
+    if (!schema::VerifyMaterialDataBuffer(verify))
+    {
+        return false;
+    }
+    const auto material = schema::UnPackMaterialData(payload.data());
+    if (!expect(material->textures.size() == 1 && material->textures[0]->texture_guid == page->guid &&
+                material->parameters.size() == 1 && material->parameters[0]->name == "atlasEmissionLayer" &&
+                material->parameters[0]->value.AsFloatValue() &&
+                material->parameters[0]->value.AsFloatValue()->value == 1.0f,
+                "material resolves its area atlas member to the page and correct layer"))
+    {
+        return false;
+    }
+    if (!write(material_path, binding + "missing.png\"\n") ||
+        pipeline.build_assets(fixture.root, "android") ||
+        pipeline.last_error().find("atlas member not found") == std::string::npos ||
+        !write(material_path, binding + "one.png\"\n"))
+    {
+        return false;
+    }
+    const auto revision = read(fixture.root / "cache/catalog.bin");
+    return expect(write(path, "[atlas]\nmode=\"array\"\nfiles=[\"one.png\"]\n") &&
+                      !pipeline.build_assets(fixture.root, "android") &&
+                      pipeline.last_error().find("compatible layers") != std::string::npos &&
+                      read(fixture.root / "cache/catalog.bin") == revision,
+                  "singleton array does not silently create a 2D page");
+}
+
+bool atlas_tests()
+{
+    Fixture fixture;
+    ThreadSystem threads;
+    TaskSystem tasks(threads, {"Editor", 4, TaskPriority::low});
+    editor::AssetPipelineSystem pipeline(tasks);
+    EngineConfig config;
+    if (!fixture.initialize() || !threads.initialize(config) || !tasks.initialize(config) ||
+        !pipeline.initialize(config))
+    {
+        return false;
+    }
+    const auto assets = fixture.root / "assets";
+    const auto descriptor = assets / "icons.atlas";
+    const std::string source = "[atlas]\nfiles = [\"one.png\", \"icons/one.png\"]\ndirectories = "
+                               "[\"icons\", \"icons/sub\"]\n"
+                               "max_size = 8\npadding = 1\n";
+    std::error_code ec;
+    std::filesystem::create_directories(assets / "icons/sub", ec);
+    if (ec || !write(descriptor, source) || !write_image(assets / "one.png", red_png) ||
+        !write_image(assets / "icons/one.png", blue_png) || !build(pipeline, fixture))
+    {
+        return false;
+    }
+    const auto* atlas = entry(pipeline, "icons.atlas");
+    const auto* first = entry(pipeline, "icons.atlas/pages/0");
+    const auto* second = entry(pipeline, "icons.atlas/pages/1");
+    if (!expect(
+            atlas && first && second && atlas->kind == schema::AssetKind::atlas &&
+                atlas->dependencies.size() == 2 &&
+                std::ranges::find(atlas->dependencies, first->guid) != atlas->dependencies.end() &&
+                std::ranges::find(atlas->dependencies, second->guid) != atlas->dependencies.end() &&
+                first->dependencies.empty() && second->dependencies.empty(),
+            "atlas uses generated page dependencies and distinct full paths for equal names"))
+    {
+        return false;
+    }
+    const Guid first_guid = first->guid;
+    const auto first_hash = first->content_hash;
+    schema::TextureDataT blue;
+    if (!expect(texture(fixture, first_guid, blue) && blue.width == 6 && blue.height == 6 &&
+                    blue.data.size() == 144 && blue.data[2] > 220 && blue.data[0] < 32 &&
+                    std::equal(blue.data.begin(), blue.data.begin() + 4, blue.data.begin() + 28) &&
+                    std::equal(blue.data.end() - 4, blue.data.end(), blue.data.begin() + 28),
+                "page covers exact padded extent and extrudes edge texels into every corner") ||
+        !build(pipeline, fixture) ||
+        !expect(pipeline.last_build().imported == 0,
+                "unchanged atlas can reuse every cached resource"))
+    {
+        return false;
+    }
+    if (!write_image(assets / "icons/one.png", red_png) ||
+        !write_image(assets / "icons/sub/one.png", blue_png) || !build(pipeline, fixture))
+    {
+        return false;
+    }
+    const auto* changed = entry(pipeline, "icons.atlas/pages/0");
+    const auto* third = entry(pipeline, "icons.atlas/pages/2");
+    if (!expect(changed && changed->guid == first_guid && changed->content_hash != first_hash &&
+                    third && entry(pipeline, "icons.atlas/pages/3") == nullptr,
+                "atlas repacks edits and deduplicates nested directory and file bindings"))
+    {
+        return false;
+    }
+    const Guid third_guid = third->guid;
+    if (!std::filesystem::remove(assets / "icons/sub/one.png", ec) || ec ||
+        !std::filesystem::remove(assets / "icons/sub/one.png.meta", ec) || ec ||
+        !build(pipeline, fixture) ||
+        !expect(entry(pipeline, "icons.atlas/pages/2") == nullptr &&
+                    !std::filesystem::exists(fixture.root / "cache/gen" / third_guid, ec) && !ec,
+                "removed directory member drops its generated page"))
+    {
+        return false;
+    }
+    const auto meta_path = assets / "one.png.meta";
+    const auto old_meta = read(meta_path);
+    const auto stable = read(fixture.root / "cache/catalog.bin");
+    if (!expect(write(meta_path, old_meta + "\nsrgb = false\n") &&
+                    !pipeline.build_assets(fixture.root) &&
+                    pipeline.last_error().find("color space") != std::string::npos &&
+                    read(fixture.root / "cache/catalog.bin") == stable &&
+                    write(meta_path, old_meta),
+                "different page color spaces fail without touching published output"))
+    {
+        return false;
+    }
+    return expect(write(descriptor, "[atlas]\nfiles=[\"../outside.png\"]\n") &&
+                      !pipeline.build_assets(fixture.root) &&
+                      read(fixture.root / "cache/catalog.bin") == stable,
+                  "escaping the atlas root fails without replacing the active catalog") &&
+           expect(native_array_layers(pipeline, fixture),
+                  "all native ETC2 array layers and mips match the original imported blocks");
+}
+
 bool tests()
 {
     Fixture fixture;
@@ -716,7 +989,7 @@ bool additional_source_tests()
         {
             prepared.mip = mip;
             if (!expect(prepared.describe(&services.loader, source.handle(), caps, 128) &&
-                            prepared.prepare() && prepared.format == bgfx::TextureFormat::RGBA16F &&
+                            prepared.prepare(prepared.bytes) && prepared.format == bgfx::TextureFormat::RGBA16F &&
                             prepared.bytes == (128U >> (mip * 2)) &&
                             (prepared.flags & BGFX_TEXTURE_SRGB) == 0,
                         "prepare one bounded HDR mip at a time"))
@@ -1056,7 +1329,8 @@ bool opaque_etc2_tests()
 
 int main()
 {
-    return opaque_etc2_tests() && expect(tests(), "validate color texture import") &&
+    return expect(atlas_tests(), "validate atlas bindings, pages and incremental import") &&
+           opaque_etc2_tests() && expect(tests(), "validate color texture import") &&
                    expect(additional_source_tests(), "validate HDR and other texture sources") &&
                    expect(ktx_tests(), "validate KTX import")
                ? 0 : 1;

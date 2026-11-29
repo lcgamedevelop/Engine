@@ -443,7 +443,7 @@ bool test_prepare_results(const EngineConfig& config, const RuntimeParallelConfi
             {
                 return GameplayPrepareStatus::failed;
             }
-            status = session.step_prepare(64, 0.01);
+            status = session.step_prepare(64, {64, 0.01});
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         return status;
@@ -1096,7 +1096,7 @@ bool test_deployment_selection(const EngineConfig& config, const RuntimeParallel
         {
             return false;
         }
-        preparation = active.step_prepare(64, 0.01);
+        preparation = active.step_prepare(64, {64, 0.01});
     }
     if (!expect(preparation == GameplayPrepareStatus::ready && active.activate_prepared() &&
                     active.script_status()->active_revision == "prepared-publication",

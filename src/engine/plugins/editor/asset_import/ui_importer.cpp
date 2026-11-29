@@ -4,13 +4,16 @@
 #include "editor/asset_pipeline/asset_io.hpp"
 #include "editor/asset_pipeline/importer_utils.hpp"
 #include "runtime/resource/codecs/ui_resource_codec.hpp"
+#include "runtime/resource/types/atlas_resource.hpp"
 #include "runtime/schema/ui_generated.h"
 
+#include <RmlUi/Core/StringUtilities.h>
 #include <flatbuffers/flatbuffers.h>
 #include <toml++/toml.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <map>
 #include <memory>
 #include <set>
 #include <span>
@@ -141,7 +144,7 @@ bool read_settings(const std::filesystem::path& source,
     for (const auto& [key, value] : *table)
     {
         static_cast<void>(value);
-        if (key != "fonts" && key != "textures")
+        if (key != "fonts" && key != "textures" && key != "atlases")
         {
             error = "unknown UI meta setting: " + std::string(key.str());
             return false;
@@ -150,6 +153,11 @@ bool read_settings(const std::filesystem::path& source,
     if (table->contains("textures") &&
         !read_references(*table, "textures", schema::AssetKind::texture, context,
                          document.texture_guids, error))
+    {
+        return false;
+    }
+    if (table->contains("atlases") && !read_references(*table, "atlases", schema::AssetKind::atlas,
+                                                       context, document.atlas_guids, error))
     {
         return false;
     }
@@ -315,7 +323,7 @@ bool validate_style(std::string_view text, const schema::UiDocumentDataT& docume
     return true;
 }
 
-bool validate_markup(const schema::UiDocumentDataT& document,
+bool validate_markup(schema::UiDocumentDataT& document, bool compile,
                      const editor::asset_pipeline::ImportContext& context, std::string& error)
 {
     ENGINE_PROFILE_FUNCTION();
@@ -326,6 +334,21 @@ bool validate_markup(const schema::UiDocumentDataT& document,
         return false;
     }
     const auto lower = lowercase(text);
+    std::map<Guid, std::unique_ptr<schema::AtlasDataT>> atlases;
+    std::map<std::string, Guid, std::less<>> atlas_names;
+    for (const auto& guid : document.atlas_guids)
+    {
+        std::string path;
+        if (!context.identities.guid_to_path(guid, path))
+        {
+            error = "Missing declared UI atlas";
+            return false;
+        }
+        atlas_names.emplace(guid, guid);
+        atlas_names.emplace(std::move(path), guid);
+    }
+    std::string compiled;
+    std::size_t copied = 0;
     bool root = false;
     bool body = false;
     for (std::size_t cursor = 0; cursor < text.size();)
@@ -372,6 +395,7 @@ bool validate_markup(const schema::UiDocumentDataT& document,
         body = body || (!closing && tag == "body");
         std::string_view image_source;
         bool has_source = false;
+        bool custom_region = false;
         while (cursor < text.size())
         {
             while (cursor < text.size() && whitespace(text[cursor]))
@@ -421,6 +445,7 @@ bool validate_markup(const schema::UiDocumentDataT& document,
                 value = text.substr(cursor, end - cursor);
                 cursor = end + 1;
             }
+            custom_region |= attribute == "rect" || attribute == "sprite";
             if (attribute == "src")
             {
                 if (tag != "img" || has_source)
@@ -453,10 +478,85 @@ bool validate_markup(const schema::UiDocumentDataT& document,
         ++cursor;
         if (!closing && tag == "img")
         {
-            if (!has_source || !declared_texture(image_source, document, context))
+            const auto decoded = Rml::StringUtilities::DecodeRml(std::string(image_source));
+            Guid direct_guid;
+            std::string direct_path, unused;
+            const bool direct = has_source &&
+                                resolve(decoded, schema::AssetKind::texture, context, direct_guid,
+                                        direct_path, unused) &&
+                                std::ranges::find(document.texture_guids, direct_guid) !=
+                                    document.texture_guids.end();
+            if (direct)
             {
-                error = "UI img src must identify a texture declared in [ui].textures";
-                return false;
+                if (compile && (decoded != image_source || decoded.find('#') != decoded.npos))
+                {
+                    const auto offset = static_cast<std::size_t>(image_source.data() - text.data());
+                    compiled.append(text.substr(copied, offset - copied));
+                    compiled += direct_guid;
+                    copied = offset + image_source.size();
+                }
+            }
+            else
+            {
+                const auto alias = find_atlas_reference(atlas_names, decoded);
+                if (alias == atlas_names.end())
+                {
+                    error = "UI img src must identify a declared texture or atlas member";
+                    return false;
+                }
+                const auto& atlas_guid = alias->second;
+                const auto member = std::string_view(decoded).substr(alias->first.size() + 1);
+                if (custom_region || member.empty())
+                {
+                    error = "UI atlas image requires a declared atlas, a member key and no custom "
+                            "rect or sprite";
+                    return false;
+                }
+                if (compile)
+                {
+                    auto& atlas = atlases[atlas_guid];
+                    if (!atlas)
+                    {
+                        std::vector<std::byte> bytes;
+                        if (!editor::asset_pipeline::read_bytes(context.output / atlas_guid, bytes,
+                                                                error))
+                        {
+                            return false;
+                        }
+                        const auto* raw = reinterpret_cast<const std::uint8_t*>(bytes.data());
+                        flatbuffers::Verifier verifier(raw, bytes.size());
+                        if (!schema::VerifyAtlasDataBuffer(verifier))
+                        {
+                            error = "Invalid UI atlas payload: " + alias->first;
+                            return false;
+                        }
+                        atlas = schema::UnPackAtlasData(raw);
+                        if (std::ranges::any_of(
+                                atlas->pages, [](const auto& page)
+                                { return !page || page->kind != schema::AtlasPageKind::sprite; }))
+                        {
+                            error = "UI requires sprite atlas pages: " + alias->first;
+                            return false;
+                        }
+                    }
+                    const auto* region = find_atlas_region(*atlas, member);
+                    Guid page;
+                    if (!region || region->page >= atlas->pages.size() ||
+                        !context.identities.path_to_guid(atlas->pages[region->page]->texture_path,
+                                                         page))
+                    {
+                        error = "Unknown UI atlas region: " + std::string(image_source);
+                        return false;
+                    }
+                    const auto offset = static_cast<std::size_t>(image_source.data() - text.data());
+                    const char quote = text[offset - 1];
+                    compiled.append(text.substr(copied, offset - copied));
+                    compiled += page + quote + " data-engine-atlas=" + quote + "1" + quote +
+                                " rect=" + quote + std::to_string(region->x) + " " +
+                                std::to_string(region->y) + " " + std::to_string(region->width) +
+                                " " + std::to_string(region->height);
+                    copied = offset + image_source.size();
+                }
             }
         }
         if (!closing && tag == "style")
@@ -479,12 +579,22 @@ bool validate_markup(const schema::UiDocumentDataT& document,
         error = "UI document requires rml and body elements";
         return false;
     }
+    if (copied != 0)
+    {
+        compiled.append(text.substr(copied));
+        if (compiled.size() > maximum_markup_size)
+        {
+            error = "Compiled UI markup exceeds 1 MiB";
+            return false;
+        }
+        document.markup = std::move(compiled);
+    }
     return true;
 }
 
 bool read_document(const editor::asset_pipeline::ImportAsset& asset,
                    const editor::asset_pipeline::ImportContext& context,
-                   schema::UiDocumentDataT& document, std::string& error)
+                   schema::UiDocumentDataT& document, bool compile, std::string& error)
 {
     ENGINE_PROFILE_FUNCTION();
     std::vector<std::byte> bytes;
@@ -499,7 +609,7 @@ bool read_document(const editor::asset_pipeline::ImportAsset& asset,
         return false;
     }
     document.markup.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    return validate_markup(document, context, error);
+    return validate_markup(document, compile, context, error);
 }
 } // namespace
 
@@ -532,11 +642,12 @@ bool UiImporter::inspect_batch(const editor::asset_pipeline::ImportContext&,
                                std::string& fingerprint, std::string& error)
 {
     ENGINE_PROFILE_FUNCTION();
-    if (!editor::asset_pipeline::schema_fingerprint({"runtime/ui.fbs"}, fingerprint, error))
+    if (!editor::asset_pipeline::schema_fingerprint({"runtime/ui.fbs", "runtime/atlas.fbs"},
+                                                    fingerprint, error))
     {
         return false;
     }
-    fingerprint += ":ui-importer-3:rmlui";
+    fingerprint += ":ui-importer-4:rmlui-atlas";
     return true;
 }
 
@@ -548,11 +659,13 @@ bool UiImporter::scan_dependencies(editor::asset_pipeline::ImportAsset& asset,
     asset.build_dependencies.clear();
     asset.runtime_dependencies.clear();
     schema::UiDocumentDataT document;
-    if (!read_document(asset, context, document, error))
+    if (!read_document(asset, context, document, false, error))
     {
         return false;
     }
     asset.build_dependencies = document.texture_guids;
+    asset.build_dependencies.insert(asset.build_dependencies.end(), document.atlas_guids.begin(),
+                                    document.atlas_guids.end());
     for (const auto& binding : document.fonts)
     {
         Guid guid;
@@ -578,7 +691,7 @@ bool UiImporter::convert(const editor::asset_pipeline::ImportAsset& asset,
 {
     ENGINE_PROFILE_FUNCTION();
     schema::UiDocumentDataT document;
-    if (!read_document(asset, context, document, error))
+    if (!read_document(asset, context, document, true, error))
     {
         return false;
     }

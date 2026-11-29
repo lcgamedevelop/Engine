@@ -72,7 +72,7 @@ bool RenderSystem::memory_snapshot(std::string_view guid, std::uint32_t limit,
     }
     if (preparation_)
     {
-        output.texture_staging_reserved_bytes = preparation_->staging_bytes;
+        output.texture_staging_reserved_bytes = preparation_->reserved_staging_bytes();
         for (const auto& work : preparation_->retired_work)
         {
             output.retired_texture_staging_reserved_bytes += work->reserved_bytes;
@@ -129,6 +129,16 @@ void RenderSystem::publish_geometry(MeshRenderer prepared, MeshRenderer target) 
         old.instance_id = prepared.instance_id();
         outgoing.key() = from;
         resources.mesh_index.insert(std::move(outgoing));
+    }
+    if (preparation_)
+    {
+        for (const auto id : {from.entity, to.entity})
+        {
+            if (preparation_->pending_materials.contains(id))
+            {
+                preparation_->queue_material(id, nullptr);
+            }
+        }
     }
 }
 

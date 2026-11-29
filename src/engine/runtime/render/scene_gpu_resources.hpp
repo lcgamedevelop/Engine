@@ -23,6 +23,7 @@
 #include "runtime/render/scene_draw.hpp"
 
 #include <array>
+#include <atomic>
 #include <compare>
 #include <deque>
 #include <future>
@@ -76,6 +77,7 @@ struct TexturePrepareWork
     std::future<bool> completion;
     std::uint64_t generation = 0;
     std::uint64_t reserved_bytes = 0;
+    std::size_t batch_offset = 0;
     std::size_t uploaded = 0;
     std::uint32_t mip = 0;
     std::uint32_t face = 0;
@@ -110,6 +112,8 @@ struct RenderSystem::SceneGpuResources
     std::map<render_detail::RenderInstanceKey, std::size_t> mesh_index;
     std::map<const Resource*, std::weak_ptr<render_detail::GpuGeometry>> geometries;
     render_detail::GpuGeometry::VertexPages static_vertex_pages;
+    std::shared_ptr<render_detail::GpuGeometry::StaticIndexPool> static_indices =
+        std::make_shared<render_detail::GpuGeometry::StaticIndexPool>();
     render_detail::SkinningPass skinning;
     render_detail::TextureTable textures;
     bgfx::UniformHandle normal_transform = BGFX_INVALID_HANDLE;
@@ -255,10 +259,19 @@ struct RenderSystem::RenderPreparation
     std::vector<std::uint64_t> observers;
     std::vector<std::uint64_t> scenes;
     std::set<std::uint64_t> dirty_nodes;
-    std::set<std::uint64_t> pending_materials;
+    // A pending mesh waits on its first unresolved resource. The null bucket holds candidates.
+    std::map<std::uint64_t, const Resource*> pending_materials;
+    std::map<const Resource*, std::set<std::uint64_t>> material_waiters;
     bool discover = true;
     bool ibl_dirty = true;
     std::uint64_t staging_bytes = 0;
+    // bgfx can consume an initial image after its originating scene is gone.
+    std::shared_ptr<std::atomic_uint64_t> queued_image_bytes = std::make_shared<std::atomic_uint64_t>(0);
+
+    [[nodiscard]] std::uint64_t reserved_staging_bytes() const noexcept
+    {
+        return staging_bytes + queued_image_bytes->load(std::memory_order_relaxed);
+    }
     std::size_t active_jobs = 0;
     std::map<const Resource*, std::shared_ptr<render_detail::TexturePrepareWork>> textures;
     std::set<const Resource*> ready_textures;
@@ -272,6 +285,9 @@ struct RenderSystem::RenderPreparation
     std::vector<std::unique_ptr<SceneGpuResources>> retired_scenes;
 
     [[nodiscard]] bool request_texture(ResourceLoader* loader, ResourceHandle source);
+    void queue_material(std::uint64_t node_id, const Resource* dependency);
+    void remove_material(std::uint64_t node_id);
+    void wake_materials(const Resource* dependency);
     void retain_texture(SceneGpuResources& resources, const Resource* source);
     void release_texture(SceneGpuResources& resources, const Resource* source);
     void detach_observers() noexcept;

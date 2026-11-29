@@ -45,7 +45,7 @@ if(ENGINE_ENABLE_RUNTIME_DEPS)
         src/engine/runtime/render/gpu_memory_tracker.cpp
         src/engine/runtime/render/passes/frame_output.cpp)
     target_sources(engine_render PRIVATE src/engine/runtime/render/render_features.cpp src/engine/runtime/render/mesh_lod_selection.cpp src/engine/runtime/render/passes/atmosphere_pass.cpp src/engine/runtime/render/passes/debug_draw_pass.cpp)
-    target_link_libraries(engine_render PRIVATE engine_bgfx_debugdraw)
+    target_link_libraries(engine_render PRIVATE engine_bgfx_debugdraw engine::app)
     target_sources(
         engine_render
         PRIVATE src/engine/runtime/render/render_surface.cpp
@@ -105,7 +105,8 @@ if(ENGINE_ENABLE_RUNTIME_DEPS)
                 basisu::basisu_encoder)
     include(${PROJECT_SOURCE_DIR}/cmake/core/render_shaders.cmake)
     engine_embed_render_shaders(engine_render shadow shadow_instanced shadow_solid shadow_position
-                                movie rvt_debug vsm_debug cube_depth terrain_depth cube_pbr_opaque)
+                                movie rvt_debug vsm_debug cube_depth terrain_depth cube_pbr_opaque
+                                cube_pbr_opaque_emission_array)
     engine_embed_upstream_feature_shaders(engine_render)
     engine_embed_assao_shaders(engine_render)
     engine_embed_skinning_shader(engine_render)
@@ -122,6 +123,7 @@ if(ENGINE_ENABLE_RUNTIME_DEPS)
         PRIVATE src/engine/runtime/resource/builtin_resources.cpp
                 src/engine/runtime/resource/builtin_font.cpp
                 src/engine/runtime/utils/mesh_utils.cpp
+                src/engine/runtime/resource/mesh_render_data.cpp
                 src/engine/runtime/resource/mesh_storage.cpp
                 src/engine/runtime/resource/resource.cpp
                 src/engine/runtime/resource/resource_read.cpp
@@ -134,6 +136,7 @@ if(ENGINE_ENABLE_RUNTIME_DEPS)
                 src/engine/runtime/resource/codecs/mesh_resource_codec.cpp
                 src/engine/runtime/resource/codecs/shader_resource_codec.cpp
                 src/engine/runtime/resource/codecs/material_resource_codec.cpp
+                src/engine/runtime/resource/codecs/atlas_resource_codec.cpp
                 src/engine/runtime/resource/codecs/texture_resource_codec.cpp
                 src/engine/runtime/resource/codecs/texture_chunks.cpp
                 src/engine/runtime/resource/codecs/audio_resource_codec.cpp
@@ -150,7 +153,9 @@ if(ENGINE_ENABLE_RUNTIME_DEPS)
                 src/engine/runtime/resource/file_operations.cpp)
     target_include_directories(engine_resource PRIVATE "${PROJECT_SOURCE_DIR}/src/engine")
     target_include_directories(engine_resource SYSTEM PRIVATE "${PROJECT_SOURCE_DIR}/third_party/font8x8")
-    engine_embed_render_shaders(engine_resource cube cube_instanced font surface water rvt terrain terrain_cube terrain_surface terrain_rvt)
+    engine_embed_render_shaders(engine_resource cube cube_instanced cube_emission_array font surface
+                                surface_emission_array water rvt rvt_emission_array terrain terrain_cube
+                                terrain_surface terrain_rvt)
     target_link_libraries(
         engine_resource
         PUBLIC engine::scene_data

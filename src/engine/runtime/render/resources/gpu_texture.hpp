@@ -9,6 +9,7 @@
 
 #include <bgfx/bgfx.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -37,29 +38,37 @@ private:
     [[no_unique_address]] memory_profile::Allocation allocation_;
 };
 
-struct PreparedTexture
+struct TextureRegion
 {
-    // 协调线程按 mip / face / byte_offset 描述一个独立准备单元，不分配输出。
-    [[nodiscard]] bool describe(ResourceLoader* loader, ResourceHandle source,
-                                const bgfx::Caps& caps, std::size_t max_bytes);
-    // 仅访问本对象和不可变资源；可在 worker 执行，不调用 bgfx。
-    [[nodiscard]] bool prepare();
-
-    ResourceReference resource;
     const schema::TextureDataT* data = nullptr;
     bgfx::TextureFormat::Enum format = bgfx::TextureFormat::RGBA8;
-    std::uint64_t flags = 0;
     std::size_t bytes = 0;
     std::uint32_t mip = 0;
     std::uint32_t face = 0;
     std::uint64_t byte_offset = 0;
-    TextureStagingPixels pixels;
-    // 仅本次 upload 借用；完整工作持有 pixels，分段上传可借用其中的矩形范围。
-    std::span<const std::uint8_t> view;
+
+    // Consume this upload range and describe the remainder or the next mip/face.
+    void advance() noexcept;
 };
 
-[[nodiscard]] std::size_t texture_region_bytes(const PreparedTexture& part, std::uint64_t offset,
+[[nodiscard]] std::size_t texture_region_bytes(const TextureRegion& part, std::uint64_t offset,
                                                std::size_t maximum) noexcept;
+
+struct PreparedTexture : TextureRegion
+{
+    [[nodiscard]] bool describe(ResourceLoader* loader, ResourceHandle source,
+                                const bgfx::Caps& caps, std::size_t max_bytes);
+    // Select a complete raw mip chain or a bounded batch of individual upload ranges.
+    [[nodiscard]] std::size_t batch_size(std::size_t available) noexcept;
+    // Reads only the retained source; one buffer holds the batch in upload order.
+    [[nodiscard]] bool prepare(std::size_t total_bytes);
+
+    ResourceReference resource;
+    std::uint64_t flags = 0;
+    bool initial_image = false;
+    TextureStagingPixels pixels;
+    std::span<const std::uint8_t> view;
+};
 
 // SceneGpuResources 独占纹理句柄，源资源共享引用随 GPU 纹理一起释放。
 // 创建、移动和释放仅在 bgfx API 所属主线程且 bgfx 生命周期内执行。
@@ -73,8 +82,9 @@ struct GpuTexture
     GpuTexture& operator=(GpuTexture&& other) noexcept;
 
     // 调用前释放旧句柄；失败后的部分初始化由 release 或析构清理。
-    [[nodiscard]] bool create(const PreparedTexture& prepared, GpuMemoryTracker* tracker = nullptr,
-                              SceneScopeId scope = {}, std::uint64_t scene = 0);
+    [[nodiscard]] bool create(PreparedTexture& prepared, GpuMemoryTracker* tracker = nullptr,
+                              SceneScopeId scope = {}, std::uint64_t scene = 0,
+                              const std::shared_ptr<std::atomic_uint64_t>& queued_bytes = {});
     [[nodiscard]] bool upload(const PreparedTexture& part);
     void release() noexcept;
     [[nodiscard]] bool matches(ResourceHandle source) const noexcept

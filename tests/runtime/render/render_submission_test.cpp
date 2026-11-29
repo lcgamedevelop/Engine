@@ -6,10 +6,12 @@
 #include "plugins/runtime/resource_graph/resource_graph_system.hpp"
 #include "runtime/engine_config.hpp"
 #include "runtime/performance/profiling.hpp"
+#include "runtime/render/resources/gpu_geometry.hpp"
 #include "runtime/render/gpu_memory.hpp"
 #include "runtime/render/passes/hdr_graph.hpp"
 #include "runtime/render/render_constants.hpp"
 #include "runtime/render/render_system.hpp"
+#include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/scene/camera.hpp"
 #include "runtime/scene/environment_component.hpp"
 #include "runtime/scene/light.hpp"
@@ -101,6 +103,23 @@ bool graph_contract()
         return false;
     }
 
+    bindings.swapchain_output = true;
+    if (!expect(!compile_hdr(false), "window output rejects an additional texture binding"))
+    {
+        return false;
+    }
+    bindings.textures[HdrSlot::output] = graph_invalid_texture;
+    if (!expect(compile_hdr(false) && graph.cache_hit(),
+                "a write-only swapchain root reuses the same encoder plan"))
+    {
+        return false;
+    }
+    bindings.swapchain_output = false;
+    if (!expect(!compile_hdr(false), "a readable output requires its texture on cache hits"))
+    {
+        return false;
+    }
+    bindings.textures[HdrSlot::output] = HdrSlot::output;
     // Independent two-stage effect declared in reverse dependency order.
     GraphDeclaration effect;
     effect.pass_count = 2;
@@ -706,6 +725,7 @@ bool cross_mesh_indices(WindowSystem& window, RenderSystem& renderer, WorldSyste
     {
         return false;
     }
+    MeshRenderer left_renderer;
     for (const auto* geometry : {&left, &right})
     {
         auto mesh = scene->create_node("Triangle").add_component<MeshRenderer>();
@@ -713,6 +733,10 @@ bool cross_mesh_indices(WindowSystem& window, RenderSystem& renderer, WorldSyste
             !mesh.material().set_type("builtin://materials/default-pbr"))
         {
             return false;
+        }
+        if (geometry == &left)
+        {
+            left_renderer = mesh;
         }
     }
     SceneCaptureImage direct, merged;
@@ -799,10 +823,52 @@ bool cross_mesh_indices(WindowSystem& window, RenderSystem& renderer, WorldSyste
         std::printf("GPU memory counts %llu shared backing bytes for the vertex page.\n",
                     static_cast<unsigned long long>(backing_bytes));
     }
+    SceneCaptureImage baked;
+    RenderViewStats baked_stats;
+    if (!left_renderer.set_mesh(left.path + "-baked") ||
+        !capture(window, renderer, baked, baked_stats) ||
+        !expect(merged.rgba == baked.rgba, "baked vertex page preserves exact linear HDR output"))
+    {
+        return false;
+    }
     const auto clusters = left.meshlets->meshlets.size() + right.meshlets->meshlets.size();
     return expect(direct_stats.draw_calls == 2 && merged_stats.meshlet_candidate_pairs == clusters &&
                       !merged_stats.meshlet_budget_fallbacks,
                   "both meshes and every cluster enter the shared submission");
+}
+
+bool shared_static_indices()
+{
+    using render_detail::GpuGeometry;
+    auto pool = std::make_shared<GpuGeometry::StaticIndexPool>();
+    const std::array<std::uint16_t, 3> narrow{0, 1, 2};
+    const std::array<std::uint32_t, 3> wide{0, 1, 2};
+    const std::array<std::uint16_t, 3> reversed{2, 1, 0};
+    GpuGeometry first, second, collision, third;
+    constexpr std::uint64_t same_key = 7;
+    if (!first.create_base_indices({{}, narrow}, pool, same_key) ||
+        !second.create_base_indices({wide, {}}, pool, same_key) ||
+        !collision.create_base_indices({{}, reversed}, pool, same_key) ||
+        !expect(first.index_buffer().idx == second.index_buffer().idx &&
+                    first.index_buffer().idx != collision.index_buffer().idx &&
+                    pool->buffers == 2 && pool->bytes == 16,
+                "equal topology shares the index buffer and a key collision keeps a distinct buffer"))
+    {
+        return false;
+    }
+    first.release();
+    if (!third.create_base_indices({{}, narrow}, pool, same_key) ||
+        !expect(third.index_buffer().idx == second.index_buffer().idx &&
+                    third.index_uses_16_bits(0) && third.index_count() == 3,
+                "remaining geometry supplies the verified topology after its first owner releases"))
+    {
+        return false;
+    }
+    second.release();
+    collision.release();
+    third.release();
+    return expect(pool->entries.empty() && pool->buffers == 0 && pool->bytes == 0,
+                  "last users retire the shared index handles and borrowed source registrations");
 }
 
 int test()
@@ -824,11 +890,16 @@ int test()
     // for the cross-mesh draw with its adjacent right mesh on the same vertex page.
     const auto left_triangle = triangle("meshes/submission-left-triangle", -.625F, 25, 1);
     const auto right_triangle = triangle("meshes/submission-right-triangle", .625F, 1, 63);
+    auto baked_left = left_triangle;
+    baked_left.path += "-baked";
+    baked_left.static_render = std::make_unique<schema::MeshStaticRenderDataT>();
     const auto left_probes = probes("lighting/submission-left", true);
     const auto right_probes = probes("lighting/submission-right", false);
     if (!(services.initialize(config) && services.prepare_builtins()) ||
         !world.initialize(config) || !window.initialize(config) || !renderer.initialize(config) ||
-        !fixture.add(geometry) || !fixture.add(left_triangle) || !fixture.add(right_triangle) ||
+        !mesh_storage::bake_static_render_data(baked_left, *baked_left.static_render) ||
+        !fixture.add(baked_left) || !fixture.add(geometry) ||
+        !fixture.add(left_triangle) || !fixture.add(right_triangle) ||
         !fixture.add(left_probes) || !fixture.add(right_probes) ||
         !services.publish_and_load(fixture.catalog, {{"content", fixture.root}}))
     {
@@ -838,6 +909,10 @@ int test()
     {
         std::fprintf(stderr, "render submission: device has fewer than 7 instance-data slots\n");
         return 77;
+    }
+    if (!shared_static_indices())
+    {
+        return 1;
     }
     auto* scene = world.create_scene("Submission paths");
     auto camera_node = scene ? scene->create_node("Camera") : Node{};

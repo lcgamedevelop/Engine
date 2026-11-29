@@ -3,6 +3,8 @@
 #include "plugins/editor/asset_build/asset_build_system.hpp"
 #include "runtime/engine_config.hpp"
 #include "runtime/resource/builtin_resources.hpp"
+#include "runtime/resource/codecs/mesh_resource_codec.hpp"
+#include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/resource/resource_system.hpp"
 #include "runtime/schema/shader_generated.h"
 #include "runtime/task/task_system.hpp"
@@ -63,10 +65,11 @@ std::string material(double roughness)
            std::to_string(roughness) + "\n";
 }
 
-std::string manifest()
+std::string manifest(std::string storage_override = {}, std::string common_settings = {})
 {
-    return "[common]\noutput = \"cache/build/game\"\n"
-           "[[common.items]]\nname = \"main\"\nstorage = \"package\"\nroots = [\"main.scene\"]\n"
+    return "[common]\noutput = \"cache/build/game\"\n" + common_settings +
+           "[[common.items]]\nname = \"main\"\nstorage = \"package\"\n" + storage_override +
+           "roots = [\"main.scene\"]\n"
            "[[common.items]]\nname = \"extra\"\nstorage = \"files\"\nroots = [\"message.txt\"]\n";
 }
 
@@ -171,6 +174,107 @@ bool build(engine::plugins::asset_build::AssetBuildSystem& builder, const Fixtur
         return false;
     }
     return true;
+}
+
+bool check_mesh_storage(const engine::ResourceCatalog& catalog, const std::filesystem::path& output,
+                        bool compressed)
+{
+    const auto* entry = catalog.find("00000000-0000-4000-8000-000000000005");
+    engine::ByteBuffer plain, packed;
+    if (!entry || !engine::builtin_resource_payload(entry->guid, plain) ||
+        !engine::ResourceSystem::read_resource(catalog, {{"content", output}}, entry->guid, packed))
+    {
+        return false;
+    }
+    if (!compressed)
+    {
+        return packed == plain;
+    }
+    engine::MeshResourceCodec codec;
+    std::unique_ptr<engine::Resource> original, decoded, invalid;
+    std::string error;
+    if (packed.size() >= plain.size() || !codec.decode(*entry, plain, original, error) ||
+        !codec.decode(*entry, packed, decoded, error) || !codec.validate_data(*decoded, error) ||
+        *engine::resource_detail::data<engine::MeshResource>(original.get()) !=
+            *engine::resource_detail::data<engine::MeshResource>(decoded.get()))
+    {
+        return false;
+    }
+    packed.push_back(std::byte{0});
+    if (codec.decode(*entry, packed, invalid, error) || invalid)
+    {
+        return false;
+    }
+    packed.resize(packed.size() - 2);
+    return !codec.decode(*entry, packed, invalid, error) && !invalid;
+}
+
+bool test_baked_mesh_delivery(engine::plugins::asset_build::AssetBuildSystem& builder,
+                              const Fixture& fixture)
+{
+    using namespace engine;
+    constexpr auto guid = "6b7b2290-b0a9-4652-812a-67e526381a12";
+    const auto settings = fixture.root / "settings/editor-resource-build.toml";
+    const std::string item = "[[common.items]]\nname = \"draw\"\nstorage = \"package\"\n"
+                             "storage_overrides = { android = \"files\" }\nroots = [\"draw.mesh\"]\n";
+    const std::string common = "[common]\noutput = \"cache/build/draw\"\n";
+    if (!write(fixture.root / "assets/draw.mesh",
+               "vertices = [[0,0,0,0,0,1],[1,0,0,0,0,1],[0,1,0,0,0,1]]\nindices = [0,1,2]\n") ||
+        !write(fixture.root / "assets/draw.mesh.meta", meta(guid, "mesh")) ||
+        !write(settings, common + "mesh_render_data = \"source\"\n"
+                                  "mesh_render_data_overrides = { android = \"baked\" }\n" +
+                             item))
+    {
+        return false;
+    }
+    schema::MeshDataT source;
+    const auto check = [&](std::string_view target, bool baked, bool zstd)
+    {
+        const auto output = fixture.root / "cache/build/draw";
+        ResourceCatalog catalog;
+        if (!build(builder, fixture, {"draw"}, target) || !ResourceSystem::read_catalog(output, catalog))
+        {
+            return false;
+        }
+        const auto* entry = catalog.find(guid);
+        ByteBuffer payload;
+        if (!entry || entry->location->path.starts_with("gen/") != (target == "android") ||
+            !ResourceSystem::read_resource(catalog, {{"content", output}}, guid, payload) ||
+            payload.size() < 4 || (payload[0] == std::byte{0x28} && payload[1] == std::byte{0xb5} &&
+                                   payload[2] == std::byte{0x2f} && payload[3] == std::byte{0xfd}) != zstd)
+        {
+            return false;
+        }
+        MeshResourceCodec codec;
+        std::unique_ptr<Resource> owner;
+        std::string error;
+        if (!codec.decode(*entry, payload, owner, error) || !codec.validate_data(*owner, error))
+        {
+            return false;
+        }
+        auto mesh = *resource_detail::data<MeshResource>(owner.get());
+        if (!baked)
+        {
+            source = mesh;
+            return !mesh.static_render;
+        }
+        schema::MeshStaticRenderDataT expected;
+        if (!mesh.static_render || !mesh_storage::bake_static_render_data(source, expected) ||
+            *mesh.static_render != expected)
+        {
+            return false;
+        }
+        mesh.static_render.reset();
+        return mesh == source;
+    };
+    return expect(check("macos", false, false) && check("android", true, false),
+                  "bake only the selected platform and keep original mesh streams") &&
+           expect(write(settings, common + "mesh_render_data = \"baked\"\nmesh_storage = \"zstd\"\n" +
+                                      item) && check("macos", true, true),
+                  "packed Zstd mesh restores the exact baked attributes and topology") &&
+           expect(write(settings, common + "mesh_render_data_overrides = { android = \"invalid\" }\n" +
+                                      item) && !builder.build(fixture.root),
+                  "invalid render data override fails even on another platform");
 }
 
 bool tests()
@@ -284,6 +388,7 @@ bool tests()
     {
         return false;
     }
+    const auto host_platform = catalog.data().target_platform;
     const auto stable_catalog = read(output / "catalog.bin");
     const auto stable_package = read(output / packed_path);
     const auto stable_stats = builder.last_build().revision;
@@ -308,6 +413,46 @@ bool tests()
                 "conflicting physical layouts rejected"))
     {
         return false;
+    }
+    const auto settings = fixture.root / "settings/editor-resource-build.toml";
+    if (!expect(write(settings, manifest("storage_overrides = { android = \"files\" }\n",
+                                         "mesh_storage_overrides = { android = \"zstd\" }\n")) &&
+                    build(builder, fixture, {"main"}, "android") &&
+                    engine::ResourceSystem::read_catalog(output, catalog) &&
+                    catalog.find(scene_guid)->location->path == std::string("gen/") + scene_guid &&
+                    catalog.find(material_guid)->location->path ==
+                        std::string("gen/") + material_guid &&
+                    builder.last_build().package_count == 1 &&
+                    check_mesh_storage(catalog, output, true),
+                "target storage override applies to the complete project dependency closure") ||
+        !expect(build(builder, fixture, {"main"}) &&
+                    engine::ResourceSystem::read_catalog(output, catalog) &&
+                    catalog.data().target_platform == host_platform &&
+                    check_mesh_storage(catalog, output, host_platform == "android") &&
+                    catalog.find(scene_guid)->location->path.starts_with("packs/main-"),
+                "another platform uses the default storage with the same manifest") ||
+        !expect(write(settings,
+                      manifest("storage_overrides = { " + host_platform + " = \"files\" }\n")) &&
+                    build(builder, fixture, {"main"}) &&
+                    engine::ResourceSystem::read_catalog(output, catalog) &&
+                    catalog.find(scene_guid)->location->path == std::string("gen/") + scene_guid,
+                "omitted target resolves to the host before applying storage overrides"))
+    {
+        return false;
+    }
+    const auto prior_revision = builder.last_build().revision;
+    for (const auto* invalid :
+         {"true", "{ unknown = \"files\" }", "{ android = false }", "{ android = \"invalid\" }"})
+    {
+        if (!expect(
+                write(settings, manifest(std::string("storage_overrides = ") + invalid + "\n")) &&
+                    !builder.build(fixture.root, {}, std::vector<std::string>{"extra"}) &&
+                    builder.last_error().find("storage") != std::string::npos &&
+                    builder.last_build().revision == prior_revision,
+                "malformed overrides in an unselected item preserve the previous build"))
+        {
+            return false;
+        }
     }
     if (!expect(write(fixture.root / "settings/editor-resource-build.toml",
                       "target_platform = \"android\"\n" + manifest()) &&
@@ -416,10 +561,11 @@ bool tests()
     {
         return false;
     }
+    const bool baked_meshes_passed = test_baked_mesh_delivery(builder, fixture);
     builder.shutdown();
     builder.shutdown();
     pipeline.shutdown();
-    return true;
+    return baked_meshes_passed;
 }
 
 bool web_tests()

@@ -1534,6 +1534,7 @@ bool ResourceGraphSystem::load(std::string_view input, ResourceHandle& output)
         }
     }
     State::LoadState scope;
+    std::vector<std::string_view> missing;
     for (const auto& identity : plan->order)
     {
         auto* record = state.make_record(*plan->find(identity));
@@ -1546,22 +1547,33 @@ bool ResourceGraphSystem::load(std::string_view input, ResourceHandle& output)
             state.unpin(scope);
             return false;
         }
-        if (record->phase == State::Phase::ready)
+        if (record->phase != State::Phase::ready)
         {
-            continue;
+            missing.push_back(identity);
         }
-        std::unique_ptr<Resource> value;
-        if (!state.resources.read(identity, value))
+    }
+    std::span<const std::string_view> remaining(missing);
+    std::vector<std::unique_ptr<Resource>> decoded;
+    while (!remaining.empty())
+    {
+        const bool ok = state.resources.read_prefix(remaining, decoded);
+        for (auto& candidate : decoded)
+        {
+            auto& record = *state.records.find({state.generation, candidate->info().guid})->second;
+            if (!state.publish(record, candidate))
+            {
+                state.unpin(scope);
+                return false;
+            }
+        }
+        if (!ok)
         {
             state.fail(state.resources.error(), std::string(state.resources.last_error()));
             state.unpin(scope);
             return false;
         }
-        if (!state.publish(*record, value))
-        {
-            state.unpin(scope);
-            return false;
-        }
+        remaining = remaining.subspan(decoded.size());
+        decoded.clear();
     }
     const auto root = state.records.find({state.generation, guid});
     if (root != state.records.end())

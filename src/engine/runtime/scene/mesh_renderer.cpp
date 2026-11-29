@@ -372,6 +372,7 @@ bool MeshRenderer::set_mesh_data(const schema::MeshDataT& data)
     entry.path = std::string("runtime/generated/mesh/") + guid;
     entry.kind = schema::AssetKind::mesh;
     auto payload = data;
+    payload.static_render.reset();
     payload.path = entry.path;
     ResourceReference skeleton;
     std::vector<ResourceHandle> dependencies;

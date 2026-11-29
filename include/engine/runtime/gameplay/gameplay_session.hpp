@@ -81,7 +81,7 @@ public:
                                      std::string_view revision, std::string_view entry,
                                      std::string_view scene, std::uint64_t& output_id);
     [[nodiscard]] GameplayPrepareStatus step_prepare(std::uint32_t resource_budget,
-                                                     double max_seconds);
+                                                     const SceneWorkBudget& scene_budget);
     [[nodiscard]] bool activate_prepared();
     [[nodiscard]] bool prepare_status(std::uint64_t id, GameplayPrepareSnapshot& output) const;
     [[nodiscard]] bool release_prepare(std::uint64_t id);

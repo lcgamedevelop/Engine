@@ -4,10 +4,12 @@
 #include "editor/file_text.hpp"
 
 #include "plugins/editor/asset_build/builtin_resources.hpp"
+#include "plugins/editor/asset_build/mesh_storage.hpp"
 #include "plugins/editor/asset_build/texture_storage.hpp"
 
 #include "editor/asset_pipeline/asset_io.hpp"
 #include "editor/asset_pipeline/asset_pipeline_system.hpp"
+#include "editor/asset_pipeline/asset_target_platform.hpp"
 #include "editor/asset_pipeline/project_lock.hpp"
 #include "runtime/resource/builtin_resources.hpp"
 #include "runtime/resource/resource_system.hpp"
@@ -48,6 +50,8 @@ struct BuildManifest
 {
     bool all_resources = false;
     bool compress_textures = false;
+    bool compress_meshes = false;
+    bool bake_static_meshes = false;
     std::string startup_movie;
     std::filesystem::path output;
     std::vector<BuildItem> items;
@@ -212,8 +216,54 @@ bool read_paths(const toml::table& table, std::string_view key, bool required,
     return true;
 }
 
+bool apply_storage_overrides(const toml::table& options, std::string_view key,
+                             std::string_view target_platform, std::string_view off,
+                             std::string_view on, bool& enabled, std::string& error)
+{
+    if (!options.contains(key))
+    {
+        return true;
+    }
+    const auto* overrides = options[key].as_table();
+    if (!overrides)
+    {
+        error = std::string(key) + " must be a table";
+        return false;
+    }
+    for (const auto& [platform, value] : *overrides)
+    {
+        const auto mode = value.value<std::string_view>();
+        if (platform.str().empty() || pipeline::resolve_target_platform(platform.str()).empty() ||
+            !mode || (*mode != off && *mode != on))
+        {
+            error = "Invalid " + std::string(key) + " for platform: " + std::string(platform.str());
+            return false;
+        }
+        if (platform.str() == target_platform)
+        {
+            enabled = *mode == on;
+        }
+    }
+    return true;
+}
+
+bool read_item_storage(const toml::table& item, std::string_view target_platform, bool& package,
+                       std::string& error)
+{
+    const auto storage = item["storage"].value<std::string_view>();
+    if (!storage || (*storage != "files" && *storage != "package"))
+    {
+        error = "build item storage must be files or package";
+        return false;
+    }
+    package = *storage == "package";
+    return apply_storage_overrides(item, "storage_overrides", target_platform, "files", "package",
+                                   package, error);
+}
+
 bool read_manifest(const std::filesystem::path& root, const std::filesystem::path& path,
-                   std::span<const std::string> selected, BuildManifest& output, std::string& error)
+                   std::span<const std::string> selected, std::string_view target_platform,
+                   BuildManifest& output, std::string& error)
 {
     ENGINE_PROFILE_FUNCTION();
     if (!relative_path(path) || *path.begin() != "settings" || !inspect_path(root / path, error))
@@ -261,21 +311,39 @@ bool read_manifest(const std::filesystem::path& root, const std::filesystem::pat
     for (const auto& [key, value] : common)
     {
         (void)value;
-        if (key != "output" && key != "items" && key != "texture_storage")
+        if (key != "output" && key != "items" && key != "texture_storage" &&
+            key != "mesh_storage" && key != "mesh_storage_overrides" &&
+            key != "mesh_render_data" && key != "mesh_render_data_overrides")
         {
             error = "unknown resource build setting: " + std::string(key.str());
             return false;
         }
     }
-    if (common.contains("texture_storage"))
+    const auto storage_option = [&](std::string_view name, std::string_view original,
+                                    std::string_view selected, bool& enabled)
     {
-        const auto mode = common["texture_storage"].value<std::string>();
-        if (!mode || (*mode != "native" && *mode != "zstd"))
+        if (!common.contains(name))
         {
-            error = "texture_storage must be native or zstd";
+            return true;
+        }
+        const auto mode = common[name].value<std::string>();
+        if (!mode || (*mode != original && *mode != selected))
+        {
+            error = std::string(name) + " must be " + std::string(original) + " or " + std::string(selected);
             return false;
         }
-        output.compress_textures = *mode == "zstd";
+        enabled = *mode == selected;
+        return true;
+    };
+    if (!storage_option("texture_storage", "native", "zstd", output.compress_textures) ||
+        !storage_option("mesh_storage", "native", "zstd", output.compress_meshes) ||
+        !storage_option("mesh_render_data", "source", "baked", output.bake_static_meshes) ||
+        !apply_storage_overrides(common, "mesh_storage_overrides", target_platform, "native",
+                                 "zstd", output.compress_meshes, error) ||
+        !apply_storage_overrides(common, "mesh_render_data_overrides", target_platform, "source",
+                                 "baked", output.bake_static_meshes, error))
+    {
+        return false;
     }
     if (common.contains("output"))
     {
@@ -331,7 +399,8 @@ bool read_manifest(const std::filesystem::path& root, const std::filesystem::pat
         for (const auto& [key, field] : *table)
         {
             (void)field;
-            if (key != "name" && key != "storage" && key != "roots" && key != "keep")
+            if (key != "name" && key != "storage" && key != "storage_overrides" && key != "roots" &&
+                key != "keep")
             {
                 error = "unknown resource build item setting: " + std::string(key.str());
                 return false;
@@ -339,9 +408,8 @@ bool read_manifest(const std::filesystem::path& root, const std::filesystem::pat
         }
         BuildItem item;
         item.name = (*table)["name"].value_or(std::string{});
-        const auto storage = (*table)["storage"].value_or(std::string{});
         if (!item_name(item.name) || item.name == "builtin" || !names.insert(item.name).second ||
-            (storage != "files" && storage != "package") ||
+            !read_item_storage(*table, target_platform, item.package, error) ||
             !read_paths(*table, "roots", true, item.roots, error) ||
             !read_paths(*table, "keep", false, item.roots, error))
         {
@@ -351,7 +419,6 @@ bool read_manifest(const std::filesystem::path& root, const std::filesystem::pat
             }
             return false;
         }
-        item.package = storage == "package";
         if (selected.empty() || selection.contains(item.name))
         {
             output.items.push_back(std::move(item));
@@ -671,13 +738,19 @@ bool AssetBuildSystem::build(const std::filesystem::path& project_root,
     std::error_code code;
     // 宿主的 /var 等标准路径别名先规范到真实项目根；项目子路径仍逐段拒绝符号链接。
     const auto root = std::filesystem::canonical(project_root, code);
+    const auto platform = pipeline::resolve_target_platform(target_platform);
+    if (platform.empty())
+    {
+        last_error_ = "unsupported asset target platform: " + std::string(target_platform);
+        return false;
+    }
     BuildManifest manifest;
     if (code || !inspect_path(root, last_error_) ||
         !read_manifest(root,
                        manifest_path.empty()
                            ? std::filesystem::path("settings/editor-resource-build.toml")
                            : manifest_path,
-                       selected, manifest, last_error_))
+                       selected, platform, manifest, last_error_))
     {
         if (last_error_.empty())
         {
@@ -685,7 +758,7 @@ bool AssetBuildSystem::build(const std::filesystem::path& project_root,
         }
         return false;
     }
-    if (!pipeline_.build_assets(root, target_platform))
+    if (!pipeline_.build_assets(root, platform))
     {
         last_error_ = pipeline_.last_error();
         return false;
@@ -724,10 +797,10 @@ bool AssetBuildSystem::build(const std::filesystem::path& project_root,
         return false;
     }
     auto source_data = source.data();
-    std::map<Guid, ByteBuffer> builtin_entities;
+    std::map<Guid, ByteBuffer> prepared_entities;
     if (!inspect_path(root / "cache/build/.builtin-shaders", last_error_) ||
         !prepare_builtin_resources(source_data.target_platform, root / "cache", source_data,
-                                   builtin_entities, last_error_) ||
+                                   prepared_entities, last_error_) ||
         !source.assign(source_data))
     {
         if (last_error_.empty())
@@ -742,29 +815,35 @@ bool AssetBuildSystem::build(const std::filesystem::path& project_root,
     {
         return false;
     }
-    if (manifest.compress_textures)
+    if (manifest.compress_textures || manifest.compress_meshes || manifest.bake_static_meshes)
     {
-        std::set<Guid> selected_textures;
+        std::set<Guid> selected_resources;
         for (const auto& item : manifest.items)
         {
-            selected_textures.insert(item.resources.begin(), item.resources.end());
+            selected_resources.insert(item.resources.begin(), item.resources.end());
         }
         for (auto& entry : source_data.entries)
         {
-            if (entry->kind != schema::AssetKind::texture || !selected_textures.contains(entry->guid))
+            const bool texture =
+                manifest.compress_textures && entry->kind == schema::AssetKind::texture;
+            const bool mesh = (manifest.compress_meshes || manifest.bake_static_meshes) &&
+                              entry->kind == schema::AssetKind::mesh;
+            if ((!mesh && !texture) || !selected_resources.contains(entry->guid))
             {
                 continue;
             }
-            auto [it, inserted] = builtin_entities.try_emplace(entry->guid);
+            auto [it, inserted] = prepared_entities.try_emplace(entry->guid);
             if ((inserted && !read_entity(root / "cache", *entry, it->second, last_error_)) ||
-                !pack_texture(*entry, it->second, last_error_))
+                !(mesh ? pack_mesh(*entry, it->second, manifest.compress_meshes,
+                                  manifest.bake_static_meshes, last_error_)
+                       : pack_texture(*entry, it->second, last_error_)))
             {
                 return false;
             }
         }
         if (!source.assign(source_data))
         {
-            last_error_ = "Invalid optimized texture catalog";
+            last_error_ = "Invalid optimized resource catalog";
             return false;
         }
     }
@@ -877,8 +956,8 @@ bool AssetBuildSystem::build(const std::filesystem::path& project_root,
         for (const auto& guid : resources)
         {
             ByteBuffer entity;
-            const auto builtin = builtin_entities.find(guid);
-            if (builtin != builtin_entities.end())
+            const auto builtin = prepared_entities.find(guid);
+            if (builtin != prepared_entities.end())
             {
                 entity = builtin->second;
             }

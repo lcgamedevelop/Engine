@@ -24,7 +24,7 @@ function(engine_configure_asset_import_plugin)
         engine_asset_import
         PUBLIC engine::asset_pipeline
         PRIVATE engine::resource engine_ufbx ozz_animation_offline engine_editor_mesh
-                engine_usd_sdk Freetype::Freetype nlohmann_json::nlohmann_json)
+                engine_usd_sdk Freetype::Freetype nlohmann_json::nlohmann_json RmlUi::Core)
     target_compile_definitions(
         engine_asset_import
         PRIVATE TOML_HEADER_ONLY=1 TOML_EXCEPTIONS=0 JSON_NOEXCEPTION=1

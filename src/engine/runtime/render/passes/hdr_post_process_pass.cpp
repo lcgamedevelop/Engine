@@ -421,7 +421,6 @@ bool HdrPostProcessPass::resolve(const RenderSettings& settings, const FrameOutp
     ENGINE_PROFILE_ZONE("Render.hdrResolveSubmit");
     if (!valid_settings(settings) || width_ == 0 || height_ == 0 || !bgfx::isValid(framebuffer_) ||
         display.width() != width_ || display.height() != height_ ||
-        !bgfx::isValid(display.target()) ||
         (settings.bloom_enabled &&
          !std::all_of(bloom_framebuffers_.begin(), bloom_framebuffers_.end(),
                       [](auto handle)
@@ -469,6 +468,7 @@ bool HdrPostProcessPass::resolve(const RenderSettings& settings, const FrameOutp
         bindings.textures[HdrSlot::black] = black_.idx;
         bindings.textures[HdrSlot::bright] = bloom_colors_[0].idx;
         bindings.textures[HdrSlot::blur] = bloom_colors_[1].idx;
+        bindings.swapchain_output = !bgfx::isValid(display.target());
         bindings.textures[HdrSlot::output] = display.color().idx;
     }
     GraphError error;

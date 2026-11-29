@@ -436,9 +436,23 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
         state.discover = false;
     }
     auto* loader = world_->resource_loader();
+    // A blocking scope may contain thousands of dirty meshes. Once this scope discovers a
+    // pending texture, leave part of the slice for the decoder queue and completed uploads.
+    const bool overlap_textures = scope_preparing_scene_ && tasks_ &&
+                                  config_.prepare_items_per_step > 1;
+    bool has_pending_texture = false;
+    const auto discovery_budget = [&]
+    {
+        if (!has_pending_texture)
+        {
+            return budget();
+        }
+        return items < (config_.prepare_items_per_step + std::uint64_t{1}) / 2 &&
+               PreparationClock::now() - begin < std::chrono::duration<double>(seconds * 0.5);
+    };
     {
         ENGINE_PROFILE_ZONE("Render.prepareDirtyMeshes");
-        while (budget())
+        while (discovery_budget())
         {
             const auto pending_node =
                 std::find_if(state.dirty_nodes.begin(), state.dirty_nodes.end(), [&](auto id)
@@ -512,7 +526,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                     }
                     resources.retained_meshes.erase(retained);
                 }
-                state.pending_materials.erase(id);
+                state.remove_material(id);
                 if (exists)
                 {
                     const auto index = found->second;
@@ -563,7 +577,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                         auto* pages = render_detail::meshlet_index_compaction_supported()
                                           ? &resources.static_vertex_pages
                                           : nullptr;
-                        if (!geometry->create(renderer, pages, gpu_memory_.get(), creation_scope,
+                        if (!geometry->create(renderer, pages, resources.static_indices, gpu_memory_.get(), creation_scope,
                                               creation_scene))
                         {
                             return fail("Cannot create GPU geometry");
@@ -586,7 +600,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                 mesh->textures.clear();
                 mesh->programs.clear();
                 mesh->materials.clear();
-                state.pending_materials.insert(id);
+                state.queue_material(id, nullptr);
                 const auto texture = [&](ResourceHandle handle)
                 {
                     ENGINE_PROFILE_FUNCTION_PROBE();
@@ -687,6 +701,10 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
             {
                 for (auto* source : mesh->textures)
                 {
+                    if (overlap_textures && !has_pending_texture && state.textures.contains(source))
+                    {
+                        has_pending_texture = true;
+                    }
                     if (std::find(previous_textures.begin(), previous_textures.end(), source) ==
                         previous_textures.end())
                     {
@@ -721,12 +739,17 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
     std::set<const Resource*> required_textures(targets.ibl_sources.begin(),
                                                 targets.ibl_sources.end());
     std::set<const schema::ShaderDataT*> required_programs;
+    std::uint32_t instances_total = 0;
+    std::uint32_t instances_ready = 0;
     {
         ENGINE_PROFILE_ZONE("Render.prepareResourceSet");
         for (const auto& mesh : resources.meshes)
         {
             if (includes(mesh.node_id))
             {
+                ++instances_total;
+                instances_ready += !state.dirty_nodes.contains(mesh.node_id) &&
+                                   !state.pending_materials.contains(mesh.node_id);
                 required_textures.insert(mesh.textures.begin(), mesh.textures.end());
                 required_programs.insert(mesh.programs.begin(), mesh.programs.end());
             }
@@ -774,7 +797,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
     }
     {
         ENGINE_PROFILE_ZONE("Render.preparePrograms");
-        while (budget())
+        while (discovery_budget())
         {
             const auto pending_program = std::find_if(
                 state.pending_programs.begin(), state.pending_programs.end(), required_program);
@@ -792,6 +815,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
             }
             program.resource = std::move(retained);
             state.pending_programs.erase(pending_program);
+            state.wake_materials(program.resource.get());
         }
     }
     // 每个工作项拥有稳定源获取。预算计入正在执行及已完成等待上传的缓冲。
@@ -829,7 +853,8 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                     return fail(
                         "Unsupported texture format or indivisible mip exceeds staging budget");
                 }
-                if (work.part.bytes > config_.texture_staging_bytes - state.staging_bytes)
+                const auto available = config_.texture_staging_bytes - state.reserved_staging_bytes();
+                if (work.part.bytes > available)
                 {
                     ++item;
                     continue;
@@ -838,8 +863,9 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                 {
                     return fail("Incremental Basis preparation requires a render task domain");
                 }
-                state.upload_total[item->first] += work.part.bytes;
-                work.reserved_bytes = work.part.bytes;
+                work.reserved_bytes = work.part.batch_size(
+                    std::min<std::uint64_t>(available, maximum));
+                state.upload_total[item->first] += work.reserved_bytes;
                 state.staging_bytes += work.reserved_bytes;
                 ++state.active_jobs;
                 ++items;
@@ -851,7 +877,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                                                      {
                                                          ENGINE_PROFILE_FUNCTION_PROBE();
                                                          const auto owned = weak.lock();
-                                                         return owned && owned->part.prepare();
+                                                         return owned && owned->part.prepare(owned->reserved_bytes);
                                                      });
                     if (!work.completion.valid())
                     {
@@ -860,7 +886,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                 }
                 else
                 {
-                    work.prepared = work.part.prepare();
+                    work.prepared = work.part.prepare(work.reserved_bytes);
                     if (!work.prepared)
                     {
                         return fail("Texture preparation failed");
@@ -884,66 +910,89 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
             {
                 break;
             }
-            auto [texture, inserted] = resources.textures.try_emplace(item->first);
-            if (inserted && !texture->second.create(work.part, gpu_memory_.get(), creation_scope,
-                                                     creation_scene))
-            {
-                return fail("Cannot create GPU texture");
-            }
             const auto remaining = config_.upload_bytes_per_step - uploaded;
-            const auto bytes = render_detail::texture_region_bytes(
-                work.part, work.part.byte_offset + work.uploaded,
-                std::min<std::uint64_t>(remaining, work.part.bytes - work.uploaded));
-            if (!bytes)
+            // A caller can reduce its per-step upload budget between preparing and consuming a chain.
+            if (work.part.initial_image && work.reserved_bytes > config_.upload_bytes_per_step)
             {
-                if (!uploaded)
-                {
-                    return fail("Upload budget is smaller than one texture block");
-                }
-                break;
+                work.part.initial_image = false;
             }
-            render_detail::PreparedTexture part;
-            part.data = work.part.data;
-            part.format = work.part.format;
-            part.mip = work.part.mip;
-            part.face = work.part.face;
-            part.byte_offset = work.part.byte_offset + work.uploaded;
-            part.bytes = bytes;
-            part.view = work.part.view.subspan(work.uploaded, bytes);
-            if (!texture->second.upload(part))
-            {
-                return fail("Cannot upload prepared texture range");
-            }
-            ++items;
-            uploaded += bytes;
-            state.uploaded_bytes[item->first] += bytes;
-            work.uploaded += bytes;
-            if (work.uploaded != work.part.bytes)
+            if (work.part.initial_image && work.reserved_bytes > remaining)
             {
                 ++item;
                 continue;
             }
-            ++state.decoded_blocks[item->first];
-            work.byte_offset += work.part.bytes;
-            if (render_detail::texture_region_bytes(work.part, work.byte_offset, SIZE_MAX) == 0)
+            auto [texture, inserted] = resources.textures.try_emplace(item->first);
+            if (inserted && !texture->second.create(work.part, gpu_memory_.get(), creation_scope,
+                                                     creation_scene, state.queued_image_bytes))
             {
-                work.byte_offset = 0;
-                if (++work.face == (work.part.data->cube_map ? 6U : work.part.data->array_layers))
+                return fail("Cannot create GPU texture");
+            }
+            if (work.part.initial_image)
+            {
+                ++items;
+                uploaded += work.reserved_bytes;
+                state.uploaded_bytes[item->first] += work.reserved_bytes;
+                state.decoded_blocks[item->first] += work.part.data->mip_count;
+                work.mip = work.part.data->mip_count;
+            }
+            else
+            {
+                const auto bytes = render_detail::texture_region_bytes(
+                    work.part, work.part.byte_offset + work.uploaded,
+                    std::min<std::uint64_t>(remaining, work.part.bytes - work.uploaded));
+                if (!bytes)
                 {
-                    work.face = 0;
-                    ++work.mip;
+                    if (!uploaded)
+                    {
+                        return fail("Upload budget is smaller than one texture block");
+                    }
+                    break;
                 }
+                render_detail::PreparedTexture part;
+                part.data = work.part.data;
+                part.format = work.part.format;
+                part.mip = work.part.mip;
+                part.face = work.part.face;
+                part.byte_offset = work.part.byte_offset + work.uploaded;
+                part.bytes = bytes;
+                part.view = work.part.view.subspan(work.batch_offset + work.uploaded, bytes);
+                if (!texture->second.upload(part))
+                {
+                    return fail("Cannot upload prepared texture range");
+                }
+                ++items;
+                uploaded += bytes;
+                state.uploaded_bytes[item->first] += bytes;
+                work.uploaded += bytes;
+                if (work.uploaded != work.part.bytes)
+                {
+                    ++item;
+                    continue;
+                }
+                ++state.decoded_blocks[item->first];
+                work.uploaded = 0;
+                work.batch_offset += work.part.bytes;
+                work.part.advance();
+                if (work.batch_offset < work.reserved_bytes)
+                {
+                    // Each mip/face still consumes one upload item and observes the step budget.
+                    continue;
+                }
+                work.mip = work.part.mip;
+                work.face = work.part.face;
+                work.byte_offset = work.part.byte_offset;
             }
             const bool complete = work.mip == work.part.data->mip_count;
             state.staging_bytes -= work.reserved_bytes;
             --state.active_jobs;
             work.reserved_bytes = 0;
-            work.uploaded = 0;
+            work.batch_offset = 0;
             work.prepared = false;
             work.part = {};
             if (complete)
             {
                 state.ready_textures.insert(item->first);
+                state.wake_materials(item->first);
                 item = state.textures.erase(item);
             }
             else
@@ -960,44 +1009,14 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
     }
     {
         ENGINE_PROFILE_ZONE("Render.prepareMaterialBindings");
-        while (budget())
+        auto& candidates = state.material_waiters[nullptr];
+        for (auto item = candidates.begin(); item != candidates.end() && budget();)
         {
-            const auto pending_material = std::find_if(
-                state.pending_materials.begin(), state.pending_materials.end(),
-                [&](auto id)
-                {
-                    ENGINE_PROFILE_FUNCTION_PROBE();
-                    if (!includes(id) || state.dirty_nodes.contains(id))
-                    {
-                        return false;
-                    }
-                    const auto mesh =
-                        std::find_if(resources.meshes.begin(), resources.meshes.end(),
-                                     [&](const auto& value)
-                                     {
-                                         ENGINE_PROFILE_FUNCTION_PROBE();
-                                         return value.node_id == id;
-                                     });
-                    return mesh != resources.meshes.end() &&
-                           std::none_of(mesh->textures.begin(), mesh->textures.end(),
-                                        [&](auto source)
-                                        {
-                                            ENGINE_PROFILE_FUNCTION_PROBE();
-                                            return state.textures.contains(source);
-                                        }) &&
-                           std::none_of(mesh->programs.begin(), mesh->programs.end(),
-                                        [&](auto source)
-                                        {
-                                            ENGINE_PROFILE_FUNCTION_PROBE();
-                                            return state.pending_programs.contains(source);
-                                        });
-                });
-            if (pending_material == state.pending_materials.end())
+            const auto id = *item++;
+            if (!includes(id) || state.dirty_nodes.contains(id))
             {
-                break;
+                continue;
             }
-            ++items;
-            const auto id = *pending_material;
             const auto node = target_scene == world_->scene() ? world_->find_node(id)
                                                               : target_scene->find_node(id);
             const auto renderer = node.get_component<MeshRenderer>();
@@ -1006,7 +1025,23 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
             {
                 return fail("Material owner changed during preparation");
             }
-            auto& bindings = resources.meshes[found->second].materials;
+            auto& mesh = resources.meshes[found->second];
+            const auto texture = std::ranges::find_if(mesh.textures, [&](const Resource* source)
+                                                      { return state.textures.contains(source); });
+            if (texture != mesh.textures.end())
+            {
+                state.queue_material(id, *texture);
+                continue;
+            }
+            const auto shader = std::ranges::find_if(mesh.programs, [&](const auto* source)
+                                                     { return state.pending_programs.contains(source); });
+            if (shader != mesh.programs.end())
+            {
+                state.queue_material(id, resources.programs.find(*shader)->second.resource.get());
+                continue;
+            }
+            ++items;
+            auto& bindings = mesh.materials;
             bindings.resize(renderer.material_count());
             std::set<std::size_t> used_slots;
             const auto* data = renderer.mesh_data();
@@ -1041,7 +1076,8 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                     return fail("Cannot prepare material binding");
                 }
             }
-            state.pending_materials.erase(pending_material);
+            state.remove_material(id);
+            ++instances_ready;
             if (const auto retained = resources.retained_meshes.find(id);
                 retained != resources.retained_meshes.end())
             {
@@ -1378,24 +1414,16 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
     {
         ENGINE_PROFILE_ZONE("Render.prepareProgress");
         state.progress.generation = state.generation;
-        state.progress.staging_bytes = state.staging_bytes;
+        state.progress.staging_bytes = state.reserved_staging_bytes();
         state.progress.discovery_complete =
             std::none_of(state.dirty_nodes.begin(), state.dirty_nodes.end(), includes) &&
             !targets.ibl_dirty;
-        state.progress.instances_total = state.progress.instances_ready = 0;
+        state.progress.instances_total = instances_total;
+        state.progress.instances_ready = instances_ready;
         state.progress.programs_total = state.progress.programs_ready = 0;
         state.progress.texture_jobs = 0;
         state.progress.decoded_blocks = state.progress.upload_bytes = state.progress.upload_total =
             0;
-        for (const auto& mesh : resources.meshes)
-        {
-            if (includes(mesh.node_id))
-            {
-                ++state.progress.instances_total;
-                state.progress.instances_ready += !state.dirty_nodes.contains(mesh.node_id) &&
-                                                  !state.pending_materials.contains(mesh.node_id);
-            }
-        }
         for (const auto& [program, gpu] : resources.programs)
         {
             if (required_program(program))
@@ -1433,12 +1461,12 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                                             }) &&
                                std::none_of(state.pending_programs.begin(),
                                             state.pending_programs.end(), required_program) &&
-                               std::none_of(state.pending_materials.begin(),
-                                            state.pending_materials.end(), includes) &&
+                               std::none_of(state.pending_materials.begin(), state.pending_materials.end(),
+                                            [&](const auto& entry) { return includes(entry.first); }) &&
                                targets.stage == target_steps
                            ? RenderPrepareStatus::ready
                            : RenderPrepareStatus::preparing;
-        ENGINE_PROFILE_PLOT("Render.textureStagingBytes", static_cast<double>(state.staging_bytes));
+        ENGINE_PROFILE_PLOT("Render.textureStagingBytes", static_cast<double>(state.progress.staging_bytes));
         output = state.progress;
     }
 #if defined(ENGINE_ENABLE_TRACY)
@@ -1477,7 +1505,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                         bytes(data->skin) + bytes(data->mesh_to_skeleton) +
                         bytes(data->lightmap_texcoords) + bytes(data->lightmap_texcoords32);
             meshlet_cpu += meshlet_bytes(data->meshlets.get());
-            geometry_gpu += geometry->vertex_buffer_bytes() + geometry->index_buffer_bytes();
+            geometry_gpu += geometry->vertex_buffer_bytes() + geometry->index_buffer_bytes(false);
             const auto gpu_meshlets = [&](const schema::MeshletDataT* value, std::size_t level)
             {
                 ENGINE_PROFILE_FUNCTION_PROBE();
@@ -1496,6 +1524,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
             }
         }
         std::uint64_t vertex_page_bytes = 0;
+        geometry_gpu += resources.static_indices->bytes;
         for (const auto& page : resources.static_vertex_pages)
         {
             if (const auto storage = page.lock())
@@ -1598,7 +1627,7 @@ void RenderSystem::collect_preparation(bool wait) noexcept
             submit_frame();
         }
     } while (wait && !state.retired_scenes.empty());
-    state.progress.staging_bytes = state.staging_bytes;
+    state.progress.staging_bytes = state.reserved_staging_bytes();
 }
 
 void RenderSystem::release_scene() noexcept
@@ -1657,6 +1686,7 @@ void RenderSystem::release_scene() noexcept
         state.unused_programs.clear();
         state.pending_programs.clear();
         state.pending_materials.clear();
+        state.material_waiters.clear();
         state.dirty_nodes.clear();
         state.scenes.clear();
         state.discover = true;

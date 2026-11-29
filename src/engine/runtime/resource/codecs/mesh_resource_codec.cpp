@@ -1,18 +1,65 @@
 #include "runtime/resource/codecs/mesh_resource_codec.hpp"
 #include "runtime/performance/function_profile.hpp"
+#include "runtime/performance/memory_profiling.hpp"
 #include "runtime/performance/profiling.hpp"
 #include "runtime/resource/codecs/resource_decode.hpp"
 
 #include "runtime/core/guid_map.hpp"
 #include "runtime/resource/codecs/model_value_utils.hpp"
+#include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/resource/mesh_storage.hpp"
 #include "runtime/resource/types/skeleton_resource.hpp"
 #include "runtime/utils/mesh_utils.hpp"
 
+#include <zstd.h>
+
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <memory>
 #include <utility>
 
 namespace engine
 {
+namespace
+{
+bool valid_static_render_data(const schema::MeshDataT& mesh)
+{
+    const auto& render = mesh.static_render;
+    if (!render)
+    {
+        return true;
+    }
+    if (!mesh.skin.empty() || !render->minimum || !render->maximum ||
+        render->basis_corrections.size() < mesh.vertices.size() ||
+        render->index_keys.size() != mesh.lods.size() + 1)
+    {
+        return false;
+    }
+    const auto valid_axis = [](double lo, double hi)
+    {
+        return std::isfinite(lo) && std::isfinite(hi) && lo <= hi &&
+               lo >= -std::numeric_limits<float>::max() && hi <= std::numeric_limits<float>::max();
+    };
+    if (!valid_axis(render->minimum->x(), render->maximum->x()) ||
+        !valid_axis(render->minimum->y(), render->maximum->y()) ||
+        !valid_axis(render->minimum->z(), render->maximum->z()))
+    {
+        return false;
+    }
+    for (const auto& vertex : mesh.vertices)
+    {
+        if (vertex.x() < render->minimum->x() || vertex.x() > render->maximum->x() ||
+            vertex.y() < render->minimum->y() || vertex.y() > render->maximum->y() ||
+            vertex.z() < render->minimum->z() || vertex.z() > render->maximum->z())
+        {
+            return false;
+        }
+    }
+    return mesh_storage::unpack_static_attributes(mesh);
+}
+} // namespace
+
 std::uint64_t resource_detail::Payload<schema::AssetKind::mesh>::cpu_payload_capacity(
     const schema::MeshDataT& mesh) noexcept
 {
@@ -32,6 +79,11 @@ std::uint64_t resource_detail::Payload<schema::AssetKind::mesh>::cpu_payload_cap
                  bytes(mesh.lods) + meshlet_bytes(mesh.meshlets) + bytes(mesh.indices16) +
                  bytes(mesh.texcoords32) + bytes(mesh.tangents32) +
                  bytes(mesh.lightmap_texcoords32);
+    if (mesh.static_render)
+    {
+        total += bytes(mesh.static_render->basis_corrections) + bytes(mesh.static_render->index_keys) +
+                 sizeof(schema::MeshStaticRenderDataT) + 2 * sizeof(schema::Vec3);
+    }
     for (const auto& lod : mesh.lods)
     {
         if (lod)
@@ -46,7 +98,7 @@ std::uint64_t resource_detail::Payload<schema::AssetKind::mesh>::cpu_payload_cap
 bool MeshResourceCodec::validate(const schema::MeshDataT& data)
 {
     ENGINE_PROFILE_FUNCTION();
-    if (!valid_path(data.path) || !MeshUtils::validate(data))
+    if (!valid_path(data.path) || !MeshUtils::validate(data) || !valid_static_render_data(data))
     {
         return false;
     }
@@ -95,11 +147,38 @@ bool MeshResourceCodec::decode(const schema::AssetEntryT& entry, ByteView payloa
         error = "Resource output must be empty";
         return false;
     }
-    if (entry.kind != ResourceType::asset_kind || payload.empty() ||
-        payload.size() > 64U * 1024U * 1024U)
+    constexpr std::size_t max_payload = 64U * 1024U * 1024U;
+    if (entry.kind != ResourceType::asset_kind || payload.empty() || payload.size() > max_payload)
     {
         error = "Invalid resource kind or payload size";
         return false;
+    }
+    // The Zstd magic cannot be a valid root offset in a bounded mesh FlatBuffer.
+    ByteBuffer expanded;
+    memory_profile::Allocation expanded_tracking;
+    if (payload.size() >= sizeof(std::uint32_t) &&
+        flatbuffers::ReadScalar<std::uint32_t>(payload.data()) == ZSTD_MAGICNUMBER)
+    {
+        const auto size = ZSTD_getFrameContentSize(payload.data(), payload.size());
+        if (size == 0 || size > max_payload ||
+            ZSTD_findFrameCompressedSize(payload.data(), payload.size()) != payload.size())
+        {
+            error = "Invalid compressed mesh frame or expanded size";
+            return false;
+        }
+        // A decode worker may service many independent meshes during a scene load.
+        thread_local const std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> decoder(
+            ZSTD_createDCtx(), ZSTD_freeDCtx);
+        expanded.resize(static_cast<std::size_t>(size));
+        expanded_tracking.track(memory_profile::Pool::resource_decode, expanded.data(),
+                                expanded.capacity());
+        if (!decoder || ZSTD_decompressDCtx(decoder.get(), expanded.data(), expanded.size(),
+                                            payload.data(), payload.size()) != size)
+        {
+            error = "Cannot decompress mesh payload";
+            return false;
+        }
+        payload = expanded;
     }
     if (!resource_decode_detail::verify_flatbuffer(payload, schema::VerifyMeshDataBuffer,
                                                    "Invalid Mesh FlatBuffer", error))

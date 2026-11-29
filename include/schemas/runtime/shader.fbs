@@ -21,6 +21,7 @@ table ShaderSampler {
     default_texture:string (required);
     exposed:bool = true;
     source:ShaderTextureSource = resource;
+    array_layer_parameter:string;
 }
 
 table ShaderData {

@@ -11,6 +11,7 @@ table UiDocumentData {
     markup:string (required);
     fonts:[UiFontBinding] (required);
     texture_guids:[string];
+    atlas_guids:[string];
 }
 
 root_type UiDocumentData;

@@ -8,14 +8,17 @@
 #include "runtime/resource/codecs/texture_chunks.hpp"
 #include "runtime/resource/codecs/texture_resource_codec.hpp"
 #include "runtime/resource/mesh_storage.hpp"
+#include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/resource/resource_codec.hpp"
 #include "runtime/resource/resource_system.hpp"
 #include "runtime/schema/movie_generated.h"
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -187,6 +190,85 @@ bool compact_mesh_tests()
     return true;
 }
 
+bool baked_geometry_tests(schema::MeshDataT mesh)
+{
+    using schema::MeshStaticRenderDataT;
+    for (const bool colored : {false, true})
+    {
+        mesh.colors.clear();
+        if (colored)
+        {
+            mesh.colors.assign(mesh.vertices.size(), schema::Color{0.25F, 0.5F, 0.75F, 1});
+        }
+        mesh.static_render = std::make_unique<MeshStaticRenderDataT>();
+        const auto width = mesh_storage::static_attribute_stride(!colored);
+        const auto stride = width + 12;
+        std::vector<std::uint8_t> bytes(mesh.vertices.size() * stride, 0x5a);
+        if (!mesh_storage::bake_static_render_data(mesh, *mesh.static_render) ||
+            !MeshResourceCodec::validate(mesh) ||
+            mesh.static_render->basis_corrections.size() >= mesh.vertices.size() * width ||
+            !mesh_storage::unpack_static_attributes(mesh, bytes, stride) ||
+            !expect(bytes[width] == 0x5a && bytes.back() == 0x5a,
+                    "static attributes respect interleaved position storage"))
+        {
+            return false;
+        }
+        const std::array<float, 4> color{0.25F, 0.5F, 0.75F, 1};
+        const std::array<std::uint8_t, 4> white{255, 255, 255, 255};
+        if (!expect(colored ? std::memcmp(bytes.data() + 36, color.data(), sizeof(color)) == 0
+                            : std::memcmp(bytes.data() + 36, white.data(), sizeof(white)) == 0,
+                    "static white and floating vertex color use their GPU byte layouts"))
+        {
+            return false;
+        }
+    }
+    auto& stream = *mesh.static_render;
+    const auto valid = stream.basis_corrections;
+    stream.basis_corrections.pop_back();
+    if (!expect(!MeshResourceCodec::validate(mesh), "a truncated correction stream is rejected"))
+    {
+        return false;
+    }
+    stream.basis_corrections = valid;
+    stream.basis_corrections.push_back(0);
+    if (!expect(!MeshResourceCodec::validate(mesh), "trailing correction bytes are rejected"))
+    {
+        return false;
+    }
+    for (const std::vector<std::uint8_t>& malformed : std::vector<std::vector<std::uint8_t>>{
+             {0x80}, {1, 0}, {1, 0x81, 0}, {1, 0x80, 0x80, 0x80, 0x80, 0x10}})
+    {
+        stream.basis_corrections = malformed;
+        stream.basis_corrections.resize(malformed.size() + mesh.vertices.size() - 1);
+        if (!expect(!MeshResourceCodec::validate(mesh), "malformed correction mask or word"))
+        {
+            return false;
+        }
+    }
+    stream.basis_corrections = {1};
+    auto delta = std::bit_cast<std::uint32_t>(mesh.vertices.front().nx()) ^ 0x7f800000U;
+    while (delta >= 128)
+    {
+        stream.basis_corrections.push_back(static_cast<std::uint8_t>((delta & 127) | 128));
+        delta >>= 7;
+    }
+    stream.basis_corrections.push_back(static_cast<std::uint8_t>(delta));
+    stream.basis_corrections.resize(stream.basis_corrections.size() + mesh.vertices.size() - 1);
+    if (!expect(!MeshResourceCodec::validate(mesh), "corrections producing infinity are rejected"))
+    {
+        return false;
+    }
+    stream.basis_corrections = valid;
+    const auto bounds = *stream.minimum;
+    stream.minimum = std::make_unique<schema::Vec3>(std::numeric_limits<double>::quiet_NaN(), 0, 0);
+    if (!expect(!MeshResourceCodec::validate(mesh), "nonfinite static bounds are rejected"))
+    {
+        return false;
+    }
+    stream.minimum = std::make_unique<schema::Vec3>(stream.maximum->x() + 1, bounds.y(), bounds.z());
+    return expect(!MeshResourceCodec::validate(mesh), "inverted static bounds are rejected");
+}
+
 bool codec_tests()
 {
     ResourceSystem resources;
@@ -208,6 +290,10 @@ bool codec_tests()
     }
     schema::MeshDataT mesh(*builtin_mesh);
     mesh.path = "cube.mesh";
+    if (!baked_geometry_tests(mesh))
+    {
+        return false;
+    }
     schema::MeshDataT mesh_storage;
     mesh_storage.texcoords.reserve(13);
     mesh_storage.meshlets = std::make_unique<schema::MeshletDataT>();
@@ -453,6 +539,38 @@ bool codec_tests()
         }
     }
 
+    auto array_shader =
+        test_support::builtin<ShaderResourceCodec>("builtin://shaders/pbr-emission-array");
+    const auto shader_entry =
+        std::ranges::find_if(builtin_resource_catalog().entries, [&](const auto& entry)
+                             { return array_shader && entry->path == array_shader->path; });
+    if (shader_entry == builtin_resource_catalog().entries.end())
+    {
+        return false;
+    }
+    ShaderResource array_shader_resource(**shader_entry, std::move(*array_shader));
+    schema::MaterialDataT fallback;
+    fallback.type_path = "fallback.material";
+    fallback.shader_guid = array_shader_resource.info().guid;
+    fallback.shader_path = array_shader_resource.info().path;
+    auto& field = fallback.parameters.emplace_back(std::make_unique<schema::MaterialParameterT>());
+    field->name = "atlasEmissionLayer";
+    const Resource* only_dependency = &array_shader_resource;
+    const auto accepts_layer = [&](float layer)
+    {
+        schema::FloatValueT scalar;
+        scalar.value = layer;
+        field->value.Set(scalar);
+        return MaterialResourceCodec().validate_dependencies(MaterialResource({}, fallback),
+                                                             {&only_dependency, 1}, message);
+    };
+    if (!expect(accepts_layer(0) && accepts_layer(1) && !accepts_layer(2) && !accepts_layer(0.5F) &&
+                    !accepts_layer(-1),
+                "material layer overrides respect the actual shader fallback texture bounds"))
+    {
+        return false;
+    }
+
     schema::ShaderDataT sampler_boundary(*builtin_shader);
     sampler_boundary.samplers.resize(1);
     sampler_boundary.samplers.front()->stage = 4;
@@ -556,6 +674,98 @@ bool codec_tests()
                   "invalid native memory payload is rejected before graph admission");
 }
 
+bool atlas_codec_tests()
+{
+    ResourceSystem resources;
+    if (!test_support::register_resource_codecs(resources) || !resources.initialize({}))
+    {
+        return false;
+    }
+    test_support::ResourceFixture fixture;
+    auto texture = test_support::builtin<TextureResourceCodec>("builtin://textures/white-srgb");
+    if (!texture)
+    {
+        return false;
+    }
+    texture->path = "ui/hud.atlas/pages/0";
+    if (!add_payload(fixture, texture->path, schema::AssetKind::texture, pack(*texture, "ETEX")))
+    {
+        return false;
+    }
+    const auto page_guid = fixture.catalog.entries.back()->guid;
+    schema::AtlasDataT atlas;
+    auto& page = atlas.pages.emplace_back(std::make_unique<schema::AtlasPageT>());
+    page->texture_path = texture->path;
+    page->width = texture->width;
+    page->height = texture->height;
+    auto& region = atlas.regions.emplace_back(std::make_unique<schema::AtlasRegionT>());
+    region->key = "icons/heart.png";
+    region->width = page->width;
+    region->height = page->height;
+    if (!add_payload(fixture, "ui/hud.atlas", schema::AssetKind::atlas, pack(atlas, "EATL"),
+                     {page_guid}))
+    {
+        return false;
+    }
+    region->x = UINT32_MAX;
+    if (!add_payload(fixture, "invalid.atlas", schema::AssetKind::atlas, pack(atlas, "EATL"),
+                     {page_guid}) || !fixture.publish(resources))
+    {
+        return false;
+    }
+    std::unique_ptr<Resource> value;
+    std::unique_ptr<Resource> image;
+    std::unique_ptr<Resource> invalid;
+    if (!fixture.read(resources, "ui/hud.atlas", value) ||
+        !fixture.read(resources, texture->path, image))
+    {
+        return false;
+    }
+    region->x = 0;
+    page->kind = schema::AtlasPageKind::array;
+    page->layers = 2;
+    auto copy = std::make_unique<schema::AtlasRegionT>(*region);
+    copy->key = "other/heart.png";
+    copy->layer = 1;
+    atlas.regions.push_back(std::move(copy));
+    AtlasResourceCodec atlas_codec;
+    std::string error;
+    const auto valid_layout = [&]
+    { return atlas_codec.validate_data(AtlasResource(value->info(), atlas), error); };
+    if (!expect(valid_layout(), "array atlas resolves duplicate basenames by full key"))
+    {
+        return false;
+    }
+    const Resource* image_pointer = image.get();
+    if (!expect(!atlas_codec.validate_dependencies(AtlasResource(value->info(), atlas),
+                                                   {&image_pointer, 1}, error),
+                "ordinary textures cannot back array atlas pages"))
+    {
+        return false;
+    }
+    atlas.regions.back()->layer = 0;
+    if (!expect(!valid_layout(), "two array regions cannot alias a layer"))
+    {
+        return false;
+    }
+    atlas.regions.back()->layer = 2;
+    if (!expect(!valid_layout(), "array atlas rejects out of bounds layers"))
+    {
+        return false;
+    }
+    const auto* parsed = resource_detail::data<AtlasResource>(value.get());
+    return expect(parsed && find_atlas_region(*parsed, "icons/heart.png") ==
+                                parsed->regions.front().get() &&
+                      !find_atlas_region(*parsed, "heart.png"),
+                  "atlas resolves complete source path to a borrowed region") &&
+           expect(test_support::validate_dependencies(resources, *value, {image.get()}),
+                  "atlas loads with the declared 2D page") &&
+           expect(!test_support::validate_dependencies(resources, *value, {}),
+                  "atlas rejects a missing page") &&
+           expect(!fixture.read(resources, "invalid.atlas", invalid),
+                  "atlas rejects overflowing region bounds");
+}
+
 bool movie_codec_tests()
 {
     ResourceSystem resources;
@@ -614,5 +824,5 @@ bool movie_codec_tests()
 
 int main()
 {
-    return codec_tests() && movie_codec_tests() ? 0 : 1;
+    return codec_tests() && atlas_codec_tests() && movie_codec_tests() ? 0 : 1;
 }

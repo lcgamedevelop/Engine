@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <span>
 #include <vector>
@@ -28,6 +29,7 @@ namespace engine::render_detail
 {
 
 // 不可变源几何由绘制实例共享；资源强引用区分相同 GUID 的不同发布版本。
+struct StaticVertexSource;
 struct GpuGeometry
 {
     struct StaticVertexPage
@@ -43,7 +45,7 @@ struct GpuGeometry
 
         [[nodiscard]] bool create(GpuMemoryTracker* tracker, SceneScopeId scope,
                                   std::uint64_t scene);
-        [[nodiscard]] bool store(std::span<const GpuVertex> vertices, std::uint32_t& first);
+        [[nodiscard]] bool store(const StaticVertexSource& vertices, std::uint32_t& first);
         void release_range(std::uint32_t first, std::uint32_t count) noexcept;
         [[nodiscard]] std::uint64_t byte_size() const noexcept;
 
@@ -62,14 +64,33 @@ struct GpuGeometry
     };
     using VertexPages = std::vector<std::weak_ptr<StaticVertexPage>>;
 
+    struct StaticIndexPool
+    {
+        struct Entry
+        {
+            mesh_storage::MeshIndexView source;
+            bgfx::IndexBufferHandle handle;
+            std::uint32_t bytes;
+            bool index16;
+        };
+        // Sources are borrowed from each registered geometry until its index buffer releases.
+        using Entries = std::multimap<std::uint64_t, Entry>;
+        Entries entries;
+        std::uint32_t buffers = 0;
+        std::uint64_t bytes = 0;
+    };
     GpuGeometry() = default;
     ~GpuGeometry() noexcept;
     GpuGeometry(const GpuGeometry&) = delete;
     GpuGeometry& operator=(const GpuGeometry&) = delete;
 
     [[nodiscard]] bool create(const MeshRenderer& renderer, VertexPages* pages,
+                              const std::shared_ptr<StaticIndexPool>& index_pool,
                               GpuMemoryTracker* tracker, SceneScopeId scope, std::uint64_t scene);
-    [[nodiscard]] bool create_base_indices(mesh_storage::MeshIndexView source);
+    // Shared sources borrow immutable resource storage until this geometry releases.
+    [[nodiscard]] bool create_base_indices(mesh_storage::MeshIndexView source,
+                                           const std::shared_ptr<StaticIndexPool>& pool = {},
+                                           std::uint64_t key = 0);
     [[nodiscard]] bool skinning_bounds(std::span<const std::array<float, 16>> palette,
                                        std::array<float, 3>& minimum,
                                        std::array<float, 3>& maximum) const noexcept;
@@ -77,7 +98,7 @@ struct GpuGeometry
     [[nodiscard]] bgfx::IndexBufferHandle index_buffer(std::size_t level = 0) const noexcept;
     [[nodiscard]] std::uint32_t index_count(std::size_t level = 0) const noexcept;
     [[nodiscard]] bool index_uses_16_bits(std::size_t level, bool meshlet = false) const noexcept;
-    [[nodiscard]] std::uint64_t index_buffer_bytes() const noexcept;
+    [[nodiscard]] std::uint64_t index_buffer_bytes(bool include_shared) const noexcept;
     [[nodiscard]] bool vertices_ready() const noexcept;
     void bind_vertices(bool positions_only = false, bool whole_page = false) const;
     void bind_position_buffer(std::uint8_t stage) const;
@@ -116,10 +137,6 @@ struct GpuGeometry
     void release() noexcept;
     [[nodiscard]] static bgfx::VertexLayout vertex_layout();
     [[nodiscard]] static bgfx::VertexLayout vector_layout();
-    [[nodiscard]] static bool
-    pack_vertices(const schema::MeshDataT& data, std::span<const schema::MeshVertex> positions,
-                  std::span<const schema::Vec4> tangents, std::vector<GpuVertex>& packed,
-                  std::array<float, 3>& minimum, std::array<float, 3>& maximum);
 
     ResourceReference resource;
     bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
@@ -129,7 +146,7 @@ struct GpuGeometry
     std::array<float, 3> maximum{};
 
 private:
-    [[nodiscard]] bool store_vertices(VertexPages& pages, std::span<const GpuVertex> packed,
+    [[nodiscard]] bool store_vertices(VertexPages& pages, const StaticVertexSource& source,
                                       bool white, GpuMemoryTracker* tracker, SceneScopeId scope,
                                       std::uint64_t scene);
     [[no_unique_address]] GpuMemoryAllocation memory_;
@@ -147,7 +164,12 @@ private:
         std::uint32_t count = 0;
         bool index16 = false;
 
+        std::shared_ptr<StaticIndexPool> pool;
+        StaticIndexPool::Entries::iterator registration;
+
         [[nodiscard]] bool upload(mesh_storage::MeshIndexView source);
+        [[nodiscard]] bool acquire(mesh_storage::MeshIndexView source,
+                                   const std::shared_ptr<StaticIndexPool>& cache, std::uint64_t key);
         void release() noexcept;
     };
     [[nodiscard]] const IndexBuffer* index_storage(std::size_t level) const noexcept;

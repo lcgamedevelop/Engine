@@ -8,6 +8,10 @@
 
 WebGPU 仅面向 [Web 运行产物](web-host.md#异步-webgpu-表面)。[异步表面准备](#异步表面准备)通过私有状态区分设备待就绪与失败；present_movie_frame 与 render 共用 RenderSubmitStatus。
 
+## Vulkan 图形管线本机缓存
+
+bgfx 创建的图形 PSO 可复用本机驱动的编译数据。每次设备初始化先用当前驱动生成的首份有效缓存识别设备，随后的 PSO 才读取本地文件。路径位于 App 缓存的 `vulkan-pso-v1/` 下，按 bgfx API、程序位宽、Vulkan 缓存头（vendor、device、pipelineCacheUUID）和 bgfx 状态键分开。读入时再次核对头和校验和；不可读、内容损坏或设备不匹配时重新编译。清理应用缓存后可重建。这些数据不随资源包发布。
+
 ## GPU 回读
 
 普通截图、HDR、离屏捕获、VSM 和 Meshlet 反馈共用私有 `GpuReadback`。原生按 bgfx 返回的完成帧读取，WebGPU 按缓冲映射回执读取。渲染帧继续提交，调用者使用同一套待定、完成和失败状态处理结果。
@@ -39,6 +43,12 @@ classDiagram
 **2026-11-08：已按确认设计实现提交管线，Windows / DirectX 12 定向验收完成。** 新的数据复用、材质绑定和阴影合批关系见[视图提交设计](render-submission.md#提交管线优化设计)，私有签名变化见[本页契约](#提交管线私有契约)，实际验证范围见[测试记录](../../testing.md#渲染性能基线)。不包含 Shader/PSO 预热。
 
 插件的原生纹理接入由 `engine::render::upload_texture(ResourceLoader& loader, ResourceHandle resource, bgfx::TextureHandle& output) -> bool` 提供，声明于 `runtime/render/texture_upload.hpp`。该普通函数在 bgfx API 线程同步准备并上传已加载资源，不加载文件；输出须为空，失败保持为空，成功转交 GPU 纹理所有权，由调用方在 bgfx 关闭前销毁。CPU 资源仅在调用期间保活；插件按需独立持有获取。PreparedTexture/GpuTexture 的转码缓冲、采样标志和生命周期实现继续私有，不向插件公开。bgfx 句柄仅用于原生渲染扩展，不进入场景或脚本接口。
+
+单层原生 2D 纹理的完整 mip 链若按上传顺序紧密排列，且能放入剩余暂存预算和一个上传步，则在后台一次准备完整数据，再携带初始像素创建 GPU 纹理。上传按全部字节计入当步预算。后台解码、等候提交和已移交 bgfx 的整图像素共用同一暂存上限。bgfx 消费完像素后由释放回调归还额度，取消范围及切换场景也沿用该计数。其余静态网格的基础与 LOD 索引在导出时取得内容键。同一设备的已加载几何按键查找候选，逐个索引相等时共用同一个 GPU 索引缓冲。每个借用记录依附对应网格的资源引用，最后一个使用者释放 GPU 缓冲。
+
+静态网格可从正式构建的 Mesh 取得已打包的 GPU 属性流和局部包围盒。渲染器复制原始位置和该属性流到对应几何页。动态生成网格和蒙皮继续在运行时按当前数据计算切线与顶点。两条路径共用顶点布局与数值打包实现。
+
+原生纹理按 mip、面或数组层推进，连续小层在剩余暂存预算内合并到一次后台任务和一块缓冲，每批至多 64 KiB、64 个子资源。大层按范围分段，Basis 逐级转码，分段上传可以跨帧续接。
 
 无场景 YUV 影片呈现及世界借用绑定见[影片播放器](movie-player.md#帧视图与呈现)。现已支持帧呈现与绑定；启动交接契约见[影片启动](movie-startup.md)。
 
@@ -88,7 +98,12 @@ classDiagram
     class PreparedTexture {
         <<private struct>>
         +describe(ResourceLoader#42; loader, ResourceHandle source, const bgfx_Caps& caps, size_t max_bytes) bool
-        +prepare() bool
+        +batch_size(size_t available) size_t
+        +prepare(size_t total_bytes) bool
+    }
+    class TextureRegion {
+        <<private struct>>
+        +advance() void
         +size_t bytes
         +uint32_t mip
         +uint32_t face
@@ -191,6 +206,7 @@ classDiagram
     PassTargets *-- HdrPostProcessPass
     SceneGpuResources ..> Scene : 准备IBL期间借用
     GpuTexture o-- Resource : 共享CPU资源
+    TextureRegion <|-- PreparedTexture
     PreparedTexture o-- Resource : 独立准备时持有不可变源
     GpuTexture ..> PreparedTexture : 主线程上传已完成字节
     GpuProgram *-- GpuUniform
@@ -492,7 +508,7 @@ void screenShot(const char* path, uint32_t width, uint32_t height,
                 const void* data, uint32_t size, bool yflip) override;
 ```
 
-回调实现 bgfx 的日志和截图契约，用互斥量同步待写路径、原子状态同步回执，通过 bimg 和 SDL3 IO 写出截图。PNG 截图当前只接受 `BGRA8`，其他格式报告已有失败状态，避免将 HDR 或浮点输出误读为 SDR 像素。其他 profiler、缓存与视频捕获回调保持契约空实现，缓存查询报告缺失；不在此引入性能采样或视频录制业务。
+回调实现 bgfx 的日志和截图契约，用互斥量同步待写路径、原子状态同步回执，通过 bimg 和 SDL3 IO 写出截图。PNG 截图当前只接受 `BGRA8`，其他格式报告已有失败状态，避免将 HDR 或浮点输出误读为 SDR 像素。Vulkan 图形管线回调按本页的设备缓存契约存取驱动数据。视频捕获回调保持空实现。
 
 统一策略、逐视图提交统计及临时调试绘制的公开契约见[渲染功能控制](render-feature-controls.md)；渲染器只保存临时诊断请求，运行策略与场景/材质功能由对应组件/材质独占状态。
 
@@ -767,7 +783,7 @@ C++ 限定符：构造为 `explicit` 且 `noexcept`，`world` 默认为 `nullptr
 
 ## 几何、纹理与照明
 
-静态 `GpuGeometry` 上传不含蒙皮的顶点时去掉末尾对齐填充。显式顶点颜色保持 FP32，每顶点 72 字节。缺省白色使用 RGBA8 UNORM 精确表达，每顶点 60 字节。位置、法线、切线、UV 和 Lightmap UV 保持原 FP32 值，索引保持原顺序。蒙皮输入、动态变形顶点及离线捕获使用 80 字节对齐布局。紧凑颜色属性可参照 [WickedEngine 的顶点颜色流](https://github.com/turanszkij/WickedEngine/blob/62d913606e8ee2aa2958e83f7bbb8c07d81ae8c9/WickedEngine/wiScene_Components.cpp#L1142-L1162) 与 [meshoptimizer 的顶点量化](https://meshoptimizer.org/#vertex-quantization)。
+静态 `GpuGeometry` 上传不含蒙皮的顶点时去掉末尾对齐填充。显式顶点颜色保持 FP32，每顶点 72 字节。缺省白色使用 RGBA8 UNORM 精确表达，每顶点 60 字节。位置、法线、切线、UV 和 Lightmap UV 保持原 FP32 值，索引保持原顺序。文件网格启用[静态烘焙](mesh-utils.md#静态网格的-gpu-输入)时，上传直接将法线、切线修正解到目标顶点布局，并从源数据填入位置、颜色和两套 UV。蒙皮输入、动态变形顶点及离线捕获使用 80 字节对齐布局。紧凑颜色属性可参照 [WickedEngine 的顶点颜色流](https://github.com/turanszkij/WickedEngine/blob/62d913606e8ee2aa2958e83f7bbb8c07d81ae8c9/WickedEngine/wiScene_Components.cpp#L1142-L1162) 与 [meshoptimizer 的顶点量化](https://meshoptimizer.org/#vertex-quantization)。
 
 支持两个顶点流时，静态几何在同一 GPU 缓冲内存储连续的 FP32 位置和含法线、切线、颜色及两套 UV 的第二个区间。两段共用同一顶点编号、索引和生命周期。使用实心位置程序的深度绘制只绑定 12 字节步长的位置流。需要材质属性的绘制绑定两个区间。色块和线框从位置区间读取，容量统计包含对齐字节。仅支持单顶点流的设备使用交错布局。[WickedEngine 的独立位置区间](https://github.com/turanszkij/WickedEngine/blob/62d913606e8ee2aa2958e83f7bbb8c07d81ae8c9/WickedEngine/wiScene_Components.cpp#L1004-L1058) · [meshoptimizer 的分流说明](https://meshoptimizer.org/#deinterleaved-geometry)
 

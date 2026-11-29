@@ -1,11 +1,12 @@
 #include "runtime/resource/codecs/ui_resource_codec.hpp"
+#include "runtime/core/guid_map.hpp"
 #include "runtime/performance/function_profile.hpp"
 #include "runtime/performance/profiling.hpp"
-#include "runtime/core/guid_map.hpp"
 #include "runtime/resource/codecs/resource_decode.hpp"
 #include <SDL3/SDL_log.h>
 #include <algorithm>
 
+#include "runtime/resource/types/atlas_resource.hpp"
 #include "runtime/resource/types/font_resource.hpp"
 #include "runtime/resource/types/shader_resource.hpp"
 #include "runtime/resource/types/texture_resource.hpp"
@@ -44,11 +45,13 @@ bool UiResourceCodec::decode(const schema::AssetEntryT& entry, ByteView payload,
             payload, schema::VerifyUiDocumentDataBuffer, "Invalid Ui FlatBuffer", error);
     };
     return resource_decode_detail::decode_flatbuffer<ResourceType>(
-        entry, payload, 4U * 1024U * 1024U, validate, [](const std::uint8_t* bytes)
+        entry, payload, 4U * 1024U * 1024U, validate,
+        [](const std::uint8_t* bytes)
         {
             ENGINE_PROFILE_FUNCTION_PROBE();
             return schema::UnPackUiDocumentData(bytes);
-        }, output, error);
+        },
+        output, error);
 }
 
 bool UiResourceCodec::validate_data(const Resource& resource, std::string& error) const
@@ -58,7 +61,8 @@ bool UiResourceCodec::validate_data(const Resource& resource, std::string& error
     const auto* data = resource_detail::data<ResourceType>(&resource);
     if (!data || data->schema_version != 1 || data->markup.empty() ||
         data->markup.size() > 1024U * 1024U || data->markup.find('\0') != std::string::npos ||
-        data->fonts.empty() || data->fonts.size() > 64 || data->texture_guids.size() > 256)
+        data->fonts.empty() || data->fonts.size() > 64 || data->texture_guids.size() > 256 ||
+        data->atlas_guids.size() > 256)
     {
         error = "Invalid UI document";
         return false;
@@ -80,6 +84,14 @@ bool UiResourceCodec::validate_data(const Resource& resource, std::string& error
         if (!textures.insert(guid).second || !declares(resource, guid))
         {
             error = "Invalid UI texture binding";
+            return false;
+        }
+    }
+    for (const auto& guid : data->atlas_guids)
+    {
+        if (!textures.insert(guid).second || !declares(resource, guid))
+        {
+            error = "Invalid UI atlas binding";
             return false;
         }
     }
@@ -121,6 +133,18 @@ bool UiResourceCodec::validate_dependencies(const Resource& resource, ResourceVi
              texture->encoding != schema::TextureEncoding::basis))
         {
             error = "UI requires 2D LDR native/Basis textures";
+            return false;
+        }
+        expected.insert(guid);
+    }
+    for (const auto& guid : data->atlas_guids)
+    {
+        const auto* atlas = resource_detail::data<AtlasResource>(dependency(dependencies, guid));
+        if (!atlas ||
+            std::ranges::any_of(atlas->pages, [](const auto& page)
+                                { return !page || page->kind != schema::AtlasPageKind::sprite; }))
+        {
+            error = "UI requires sprite atlas pages";
             return false;
         }
         expected.insert(guid);

@@ -358,6 +358,7 @@ std::uint32_t RenderSystem::SceneGpuResources::resource_count() const noexcept
             count += geometry->resource_count();
         }
     }
+    count += static_indices->buffers;
     for (const auto& page : static_vertex_pages)
     {
         count += page.expired() ? 0U : 2U;
@@ -465,6 +466,45 @@ bool RenderSystem::SceneGpuResources::collect_ibl(const Scene* scene,
         targets().ibl_textures[index] = nullptr;
     }
     return true;
+}
+
+void RenderSystem::RenderPreparation::remove_material(std::uint64_t node_id)
+{
+    const auto item = pending_materials.find(node_id);
+    if (item == pending_materials.end())
+    {
+        return;
+    }
+    const auto group = material_waiters.find(item->second);
+    group->second.erase(node_id);
+    if (group->first && group->second.empty())
+    {
+        material_waiters.erase(group);
+    }
+    pending_materials.erase(item);
+}
+
+void RenderSystem::RenderPreparation::queue_material(std::uint64_t node_id,
+                                                     const Resource* dependency)
+{
+    remove_material(node_id);
+    pending_materials.emplace(node_id, dependency);
+    material_waiters[dependency].insert(node_id);
+}
+
+void RenderSystem::RenderPreparation::wake_materials(const Resource* dependency)
+{
+    const auto group = material_waiters.find(dependency);
+    if (group == material_waiters.end())
+    {
+        return;
+    }
+    for (const auto node_id : group->second)
+    {
+        pending_materials.find(node_id)->second = nullptr;
+    }
+    material_waiters[nullptr].merge(group->second);
+    material_waiters.erase(group);
 }
 
 void RenderSystem::RenderPreparation::retain_texture(SceneGpuResources& resources,

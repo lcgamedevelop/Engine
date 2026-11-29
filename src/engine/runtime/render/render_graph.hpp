@@ -31,7 +31,8 @@ struct FrameKey
 
 struct FrameBindings
 {
-    // All identities are bgfx texture indices, including the color attachment of the output.
+    // The write-only swapchain root has no texture identity. All other active slots bind textures.
+    bool swapchain_output = false;
     std::array<std::uint16_t, graph_slot_count> textures = []
     {
         std::array<std::uint16_t, graph_slot_count> result;

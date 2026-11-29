@@ -3,13 +3,13 @@
 #include "runtime/performance/profiling.hpp"
 #include "runtime/render/frame_counters.hpp"
 #include "runtime/render/render_constants.hpp"
+#include "runtime/resource/types/atlas_resource.hpp"
 #include "runtime/resource/types/shader_resource.hpp"
 #include "runtime/resource/types/texture_resource.hpp"
 #include "runtime/resource/types/ui_resource.hpp"
 
 #include "fs_ui.bin.h"
-#include "runtime/resource/codecs/texture_chunks.hpp"
-#include "runtime/resource/codecs/texture_resource_codec.hpp"
+#include "runtime/resource/codecs/texture_rgba8.hpp"
 #include "runtime/scene/resource_binding.hpp"
 #include "runtime/ui/rml_font.hpp"
 #include "vs_ui.bin.h"
@@ -17,9 +17,6 @@
 #include <RmlUi/Core/Rectangle.h>
 #include <SDL3/SDL_log.h>
 #include <algorithm>
-#include <basisu/transcoder/basisu_transcoder.h>
-#include <bimg/bimg.h>
-#include <bx/allocator.h>
 #include <bx/math.h>
 #include <charconv>
 #include <cmath>
@@ -139,14 +136,18 @@ bool RmlRender::activate(const std::string& key, const ResourceReference& docume
             return false;
         }
         Document snapshot;
-        for (const auto& guid : document.data<UiResource>()->texture_guids)
+        const auto bind_texture = [&](const ResourceReference& owner, std::string_view path_or_guid)
         {
             ResourceReference texture;
-            if (!texture.dependency(resources, document.handle(), guid) || !texture ||
-                !texture.data<TextureResource>() ||
+            if (!texture.dependency(resources, owner.handle(), path_or_guid) || !texture ||
                 texture->generation() != document->generation() || !supported_texture(*texture))
             {
                 return false;
+            }
+            const auto guid = texture->info().guid;
+            if (snapshot.textures.contains(guid))
+            {
+                return true;
             }
             ResourceReference alias;
             if (!alias.retain(texture))
@@ -156,6 +157,34 @@ bool RmlRender::activate(const std::string& key, const ResourceReference& docume
             const auto path = texture->info().path;
             snapshot.textures.emplace(guid, std::move(texture));
             snapshot.textures.emplace(path, std::move(alias));
+            return true;
+        };
+        for (const auto& guid : document.data<UiResource>()->texture_guids)
+        {
+            if (!bind_texture(document, guid))
+            {
+                return false;
+            }
+        }
+        for (const auto& guid : document.data<UiResource>()->atlas_guids)
+        {
+            ResourceReference atlas, alias;
+            if (!atlas.dependency(resources, document.handle(), guid) ||
+                !atlas.data<AtlasResource>() || atlas->generation() != document->generation() ||
+                !alias.retain(atlas))
+            {
+                return false;
+            }
+            for (const auto& page : atlas.data<AtlasResource>()->pages)
+            {
+                if (!bind_texture(atlas, page->texture_path))
+                {
+                    return false;
+                }
+            }
+            const auto path = atlas->info().path;
+            snapshot.atlases.emplace(guid, std::move(atlas));
+            snapshot.atlases.emplace(path, std::move(alias));
         }
         documents_.emplace(key, std::move(snapshot));
     }
@@ -194,14 +223,33 @@ void RmlRender::prune(std::span<const std::string> keys)
                       return true;
                   });
 }
-bool RmlRender::texture_guid(std::string_view key, std::string_view path, std::string& guid) const
+bool RmlRender::resolve_image(std::string_view key, std::string_view path, std::string& guid,
+                              std::string& rect) const
 {
     ENGINE_PROFILE_FUNCTION();
     guid.clear();
+    rect.clear();
     const auto document = documents_.find(key);
     if (document == documents_.end())
     {
         return false;
+    }
+    if (!document->second.textures.contains(path))
+    {
+        const auto it = find_atlas_reference(document->second.atlases, path);
+        if (it == document->second.atlases.end())
+        {
+            return false;
+        }
+        const auto& atlas = *it->second.data<AtlasResource>();
+        const auto* region = find_atlas_region(atlas, path.substr(it->first.size() + 1));
+        if (!region)
+        {
+            return false;
+        }
+        path = atlas.pages[region->page]->texture_path;
+        rect = std::to_string(region->x) + " " + std::to_string(region->y) + " " +
+               std::to_string(region->width) + " " + std::to_string(region->height);
     }
     const auto image = document->second.textures.find(path);
     if (image == document->second.textures.end())
@@ -449,72 +497,11 @@ Rml::TextureHandle RmlRender::LoadTexture(Rml::Vector2i& dimensions, const Rml::
         return 0;
     }
     const auto& data = *resource.data<TextureResource>();
-    if (data.width == 0 || data.height == 0 || data.width > 8192 || data.height > 8192)
+    std::vector<std::uint8_t> pixels;
+    if (!texture_storage::decode_rgba8(data, pixels))
     {
         healthy_ = false;
         return 0;
-    }
-    std::vector<std::uint8_t> pixels(static_cast<std::size_t>(data.width) * data.height * 4);
-    if (data.encoding == schema::TextureEncoding::native)
-    {
-        const auto part =
-            std::find_if(data.subresources.begin(), data.subresources.end(),
-                         [](const auto& value)
-                         {
-                             ENGINE_PROFILE_FUNCTION_PROBE();
-                             return value.mip() == 0 && value.face() == 0;
-                         });
-        if (part == data.subresources.end())
-        {
-            healthy_ = false;
-            return 0;
-        }
-        bimg::TextureFormat::Enum format;
-        switch (data.format)
-        {
-        case schema::TextureFormat::rgba8:
-            format = bimg::TextureFormat::RGBA8;
-            break;
-        case schema::TextureFormat::bc7:
-            format = bimg::TextureFormat::BC7;
-            break;
-        case schema::TextureFormat::astc4x4:
-            format = bimg::TextureFormat::ASTC4x4;
-            break;
-        case schema::TextureFormat::etc2_rgb:
-            format = bimg::TextureFormat::ETC2;
-            break;
-        case schema::TextureFormat::etc2:
-            format = bimg::TextureFormat::ETC2A;
-            break;
-        default:
-            healthy_ = false;
-            return 0;
-        }
-        std::vector<std::uint8_t> scratch;
-        const auto native = texture_storage::native_subresource(data, *part, scratch);
-        if (native.empty())
-        {
-            healthy_ = false;
-            return 0;
-        }
-        bx::DefaultAllocator allocator;
-        bimg::imageDecodeToRgba8(&allocator, pixels.data(), native.data(),
-                                 data.width, data.height, data.width * 4, format);
-    }
-    else
-    {
-        TextureResourceCodec::initialize_transcoder();
-        basist::basisu_transcoder decoder;
-        const auto size = static_cast<std::uint32_t>(data.data.size());
-        if (!decoder.start_transcoding(data.data.data(), size) ||
-            !decoder.transcode_image_level(data.data.data(), size, 0, 0, pixels.data(),
-                                           data.width * data.height,
-                                           basist::transcoder_texture_format::cTFRGBA32))
-        {
-            healthy_ = false;
-            return 0;
-        }
     }
     for (std::size_t i = 0; i < pixels.size(); i += 4)
     {

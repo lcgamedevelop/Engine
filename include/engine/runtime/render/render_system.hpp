@@ -196,7 +196,7 @@ private:
     [[nodiscard]] bool draw_diffuse_capture(const RenderSettings& settings);
     void release_draw_resources() noexcept;
     void collect_preparation(bool wait) noexcept;
-    [[nodiscard]] bool draw_scene(Camera camera, const RenderSettings& settings);
+    [[nodiscard]] bool draw_scene(Camera camera, const RenderSettings& settings, bool& display_covered);
     [[nodiscard]] bool draw_debug_overlay(Camera camera, const float* view,
                                           const float* projection);
     void publish_features() noexcept;

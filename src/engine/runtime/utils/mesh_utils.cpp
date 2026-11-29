@@ -80,6 +80,9 @@ bool validate_meshlets(const schema::MeshletDataT* data,
     {
         return false;
     }
+    // Meshlet indices address the same vertex array. Reuse membership marks across clusters.
+    std::vector<std::uint8_t> vertex_marks(vertices.size(), 0);
+    std::uint8_t cluster_mark = 0;
     std::size_t next_index = 0;
     for (const auto& cluster : data->meshlets)
     {
@@ -97,7 +100,11 @@ bool validate_meshlets(const schema::MeshletDataT* data,
         {
             return false;
         }
-        std::array<std::uint32_t, 64> unique{};
+        if (++cluster_mark == 0)
+        {
+            std::fill(vertex_marks.begin(), vertex_marks.end(), 0);
+            ++cluster_mark;
+        }
         std::size_t unique_count = 0;
         for (std::size_t j = 0; j < cluster.index_count(); ++j)
         {
@@ -106,14 +113,13 @@ bool validate_meshlets(const schema::MeshletDataT* data,
             {
                 return false;
             }
-            const auto end = unique.begin() + static_cast<std::ptrdiff_t>(unique_count);
-            if (std::find(unique.begin(), end, index) == end)
+            if (vertex_marks[index] != cluster_mark)
             {
-                if (unique_count == unique.size())
+                if (++unique_count > 64)
                 {
                     return false;
                 }
-                unique[unique_count++] = index;
+                vertex_marks[index] = cluster_mark;
                 const auto& vertex = vertices[index];
                 const double distance = std::hypot(vertex.x() - center.x(), vertex.y() - center.y(),
                                                    vertex.z() - center.z());

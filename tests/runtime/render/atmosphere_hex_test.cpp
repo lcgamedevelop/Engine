@@ -176,10 +176,16 @@ bool test()
             checker.data.insert(checker.data.end(), {value, value, value, 255});
         }
     }
+    auto emission_array = checker;
+    emission_array.path = "textures/hex-test-emission-array";
+    emission_array.array_layers = 2;
+    std::ranges::fill(emission_array.data, 0);
+    emission_array.subresources.emplace_back(0, 1, checker.data.size(), checker.data.size());
+    emission_array.data.insert(emission_array.data.end(), checker.data.begin(), checker.data.end());
     if (!(services.initialize(config) && services.prepare_builtins()) ||
         !world.initialize(config) || !window.initialize(config) || !renderer.initialize(config) ||
         !fixture.add(checker) || !fixture.add(normal_texture) || !fixture.add(tangent_normal) ||
-        !fixture.add(rotated_normal) ||
+        !fixture.add(rotated_normal) || !fixture.add(emission_array) ||
         !services.publish_and_load(fixture.catalog, {{"content", fixture.root}}))
     {
         return false;
@@ -484,6 +490,39 @@ bool test()
         !expect(difference(negative_regular, negative_hex) < 0.0005,
                 "negative UV scale keeps directional normal handedness when random rotation is "
                 "disabled"))
+    {
+        return false;
+    }
+    const auto emissive = [&](const char* shader, const std::string& texture)
+    {
+        return material.set_shader(shader) && material.set_texture("emissionTexture", texture) &&
+               material.set_texture("normalTexture", normal_texture.path) &&
+               material.set_float("hexTilingRotation", 0.5F) &&
+               material.set_v3("emissionColor", {1.0, 0.5, 0.25}) &&
+               material.set_v4("uvTransform", {-2, 3, 0.25, 0.5}) &&
+               material.set_float("hexTilingEnabled", 0);
+    };
+    engine::SceneCaptureImage original, original_hex, array, array_hex, dark;
+    if (!emissive("builtin://shaders/pbr", checker.path) || !capture(window, renderer, original) ||
+        !material.set_float("hexTilingEnabled", 1) || !capture(window, renderer, original_hex) ||
+        !emissive("builtin://shaders/pbr-emission-array", emission_array.path) ||
+        !capture(window, renderer, dark) || !material.set_float("atlasEmissionLayer", 1) ||
+        !expect(!material.set_texture("emissionTexture", checker.path) &&
+                    !material.set_float("atlasEmissionLayer", 0.5F) &&
+                    !material.set_float("atlasEmissionLayer", 2),
+                "invalid array bindings preserve the selected texture and layer") ||
+        !capture(window, renderer, array) || !material.set_float("hexTilingEnabled", 1) ||
+        !capture(window, renderer, array_hex))
+    {
+        return false;
+    }
+    std::fprintf(
+        stderr, "Emission array HDR mean differences: plain %.8f, Hex %.8f, other layer %.8f\n",
+        difference(original, array), difference(original_hex, array_hex), difference(array, dark));
+    if (!expect(original.rgba == array.rgba && original_hex.rgba == array_hex.rgba &&
+                    difference(array, dark) > 0.01,
+                "texture array layer reproduces standalone emission with wrapped UVs and Hex "
+                "gradients"))
     {
         return false;
     }

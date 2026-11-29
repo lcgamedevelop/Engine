@@ -130,7 +130,9 @@ bool load_textures(const ResourceReference& shader, const ResourceReference* mat
         }
         ResourceReference texture;
         if (!ecs_detail::acquire_dependency(owner.loader(), owner.handle(), path, texture) ||
-            !texture.data<TextureResource>() || texture.data<TextureResource>()->cube_map)
+            !texture.data<TextureResource>() || texture.data<TextureResource>()->cube_map ||
+            !resource_codec_detail::valid_array_binding(*sampler, result,
+                                                        texture.data<TextureResource>()->array_layers))
         {
             return false;
         }
@@ -388,6 +390,11 @@ bool MaterialState::set_texture(std::string_view name, std::string_view path)
     {
         return false;
     }
+    if (!resource_codec_detail::valid_array_binding(
+            *sampler, data_, replacement.data<TextureResource>()->array_layers))
+    {
+        return false;
+    }
     const auto current = textures_.find(name);
     const auto binding = std::find_if(data_.textures.begin(), data_.textures.end(),
                                       [name](const auto& item)
@@ -441,6 +448,17 @@ bool MaterialState::set_float(std::string_view name, float value) noexcept
         !valid_values(shader_resource_, name, schema::MaterialValue::FloatValue, {value}))
     {
         return false;
+    }
+    for (const auto& sampler : shader_data()->samplers)
+    {
+        if (sampler->array_layer_parameter == name)
+        {
+            const auto* image = resource_detail::data<TextureResource>(texture(sampler->name));
+            if (!image || !resource_codec_detail::valid_array_layer(value, image->array_layers))
+            {
+                return false;
+            }
+        }
     }
     auto& destination = parameter->value.AsFloatValue()->value;
     const float previous = destination;

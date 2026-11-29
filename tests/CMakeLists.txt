@@ -563,6 +563,13 @@ if(ENGINE_ENABLE_RUNTIME_DEPS AND TARGET engine_resource_graph)
         set_tests_properties(engine.hdr_extension_capture PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
         add_test(NAME engine.window_render COMMAND engine_window_render_test)
         set_tests_properties(engine.window_render PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            add_test(NAME engine.vulkan_pipeline_cache
+                     COMMAND "${Python3_EXECUTABLE}"
+                             "${CMAKE_CURRENT_SOURCE_DIR}/runtime/render/vulkan_pipeline_cache_test.py"
+                             --exercise $<TARGET_FILE:engine_window_render_test>)
+            set_tests_properties(engine.vulkan_pipeline_cache PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)
+        endif()
         add_test(NAME engine.pbr_hdr_direct_light COMMAND engine_pbr_hdr_test)
         set_tests_properties(engine.pbr_hdr_direct_light
                              PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)

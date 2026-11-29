@@ -91,6 +91,8 @@ ctest --preset windows-static-release -R '^engine\.render_submission$' -N
 
 其他平台使用对应 Release 预设。Debug 只编译，已移除默认 Debug 测试预设；只有用户明确要求时才直接指定 Debug 构建目录运行测试。GPU 用例仍须配置 `ENGINE_ENABLE_GPU_TESTS=ON`，需要真实桌面与图形设备，不以 Noop/headless 结果替代画面验收。
 
+Linux 的 `engine.vulkan_pipeline_cache` 复用实窗场景，在独立临时目录里跨进程检查首次写入、再次启动复用和损坏后重建。此项验证需要能导出有效管线编译数据的 Vulkan 驱动。已有 Android 缓存可复制到本机，运行 `python3 tests/runtime/render/vulkan_pipeline_cache_test.py --inspect <vulkan-pso-v1>` 只读检查条目长度、设备身份和完整性。
+
 全量构建/运行仅用于明确要求的完整验收，不是日常流程：
 
 ```powershell
@@ -267,6 +269,24 @@ Release 回归覆盖渲染图依赖、HDR 和透明、实窗、天空及材质�
 每次先取三份稳态 PSS 的中位数，表中进程指标取同一版本两次运行的均值。每个镜头计时约 6 秒，固定镜头两组帧率区间重叠。固定图的 3,686,400 个像素中有 198 个 RGB 不同，其中 2 个的最大通道差值超过 5/255。同版本两次截图分别有 172 个和 211 个像素不同。两版切回前台均恢复完整场景。上述帧率和内存读数仅覆盖该模拟器，GPU 载荷按原生纹理格式计算。
 
 运行 `editor.texture_pipeline`、`editor.asset_build`、`resource.codecs` 可复核导入、打包和分块解码。静帧原图、逐资源校验、签名包和设备原始数据按实验分类保存在独立记录根目录的 `records/performance/experiments/render-lab/`，从 `records/notes/render-optimization-log.md` 进入对应报告。
+
+正式项目在同一模拟器上强停进程后启动，计时至玩法就绪。Android 构建将项目资源从 APK 内的单个压缩合包改为独立条目后，Render Lab 从观察 215 秒仍未就绪降至 16.82、16.85 秒，Showcase 从 7.76 秒降至 5.85、5.67 秒。两种布局逐项核对了 Render Lab 的 3,254 个资源和 Showcase 的 4,205 个资源。两款新 APK 均已运行，并验证 Showcase 可以从菜单进入 PBR 场景。
+
+同一全效果外景另用资源完全相同的两版 APK 对照普通帧直写交换链。固定、移动镜头各采集 60 秒实际呈现时间，固定镜头从 42.81 变为 41.60 FPS，移动镜头从 31.17 变为 31.38 FPS，对应 P95 帧间隔从 34.60、50.68 ms 变为 35.04、50.39 ms。Mac M1 Max 在 1920×1080 下分别对照纯场景和带 HUD 的实际窗口，两组 RGB 差异均为零。[渲染输出契约](runtime/class-diagrams/render-graph.md)
+
+### Android 网格存储与资源准备
+
+`editor.asset_build` 和 `resource.codecs` 检查网格存储的平台覆盖、独立 Zstd 帧、原始数据回退和损坏帧拒绝。`editor.texture_pipeline` 核对批量准备后的 mip 与数组层字节。`engine.window_render` 和 `engine.render_submission` 在 Mac Metal 实窗覆盖增量准备、范围切换以及绘制结果。[资源构建设置](plugins/editor/resource-build.md) · [准备预算](runtime/class-diagrams/large-scene-preparation.md)
+
+在 Android 14 arm64 Vulkan 模拟器（2560×1440）上，每次强停进程并保留系统文件缓存。全效果 Bistro 从启动请求到玩法就绪，旧包两次均值为 7.372 秒，应用管线缓存为空时新版为 3.88 秒，保留该缓存时为 3.99 秒。独立屏幕观察中，首张完整外景出现在 4.076–4.410 秒。2,717 个静态网格、3,988,524 个顶点的 GPU 输入逐字节一致，三个固定机位的 RGB 差异为零。APK 为 392.19 MiB（原 384.38 MiB）。约 0.1 秒间隔独立采样的启动峰值 PSS 从 480.9 升至 556.5 MiB。资源配置、原始启动日志和屏幕采样位于工作记录根目录的 `records/performance/experiments/render-lab/startup-resource-loading/20261129-offline-mesh/`。
+
+### 3D 区域图集
+
+Release 的 `editor.texture_pipeline` 验证目录绑定、成员增删、数组各层的原生 mip 数据和材质运行依赖。`resource.codecs` 验证页类型及层号边界。Mac Metal 的 `engine.atmosphere_hex` 对照独立发光贴图与数组层，普通 PBR 与六边形平铺输出的 HDR 分量逐项一致，切换至另一层后两者有可测的差异。[图集使用说明](editor/texture-atlas.md)
+
+正式 Android Bistro 外景有 31 处实例材质槽使用庭院的五张发光小图。五张图合为一个数组页后，全部 35 份 ETC2 RGB mip 数据逐字节相同，合计 13,720 字节。外景纹理依赖从 205 项降至 202 项，包含新着色器的默认数组纹理。五个纹理实体从 3,616 字节降至 2,440 字节。计入材质、默认纹理和新着色器后，首次使用该变体使外景依赖的实体合计增加 114,224 字节。
+
+同一台 2560×1440 Android Vulkan 模拟器按旧、新、新、旧顺序采样庭院书签，每轮约 24 秒。旧包呈现 53.79、58.59 FPS，新包呈现 58.46、54.30 FPS，未观察到稳定的帧率收益。外景总览、庭院书签和灯泡近景三组截图共 11,059,200 个像素，RGB 差异均为零。
 
 ### 渲染提交与性能采样
 

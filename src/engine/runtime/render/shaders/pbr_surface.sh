@@ -11,7 +11,23 @@ SAMPLER2D(s_orm, 2);
 #if !defined(ENGINE_PBR_CAMERA_PASS)
 SAMPLER2D(s_specular, 3);
 #endif
+#if defined(ENGINE_PBR_EMISSION_ARRAY)
+SAMPLER2DARRAY(s_emission, 4);
+uniform vec4 u_atlas_emission_layer;
+#if !defined(ENGINE_PBR_PLAIN_UV)
+vec4 emission_array_grad(vec2 uv, vec2 dx, vec2 dy)
+{
+    vec3 coord = vec3(uv, u_atlas_emission_layer.x);
+#if BGFX_SHADER_LANGUAGE_GLSL
+    return textureGrad(s_emission, coord, dx, dy);
+#else
+    return s_emission.m_texture.SampleGrad(s_emission.m_sampler, coord, dx, dy);
+#endif
+}
+#endif
+#else
 SAMPLER2D(s_emission, 4);
+#endif
 uniform vec4 u_base_color;
 // x: metallic, y: roughness, z: lighting (0 PBR, 1 unlit, 2 Blinn-Phong), w: alpha cutoff.
 uniform vec4 u_material;
@@ -68,7 +84,14 @@ PbrSurface sample_pbr_surface(vec2 texcoord, vec4 vertex_color, vec3 world_norma
 #if !defined(ENGINE_PBR_CAMERA_PASS)
         specular_texture = hextile_texture(s_specular, tile);
 #endif
+#if defined(ENGINE_PBR_EMISSION_ARRAY)
+        vec4 e1 = emission_array_grad(tile.uv1, mul(tile.dx, tile.rot1), mul(tile.dy, tile.rot1));
+        vec4 e2 = emission_array_grad(tile.uv2, mul(tile.dx, tile.rot2), mul(tile.dy, tile.rot2));
+        vec4 e3 = emission_array_grad(tile.uv3, mul(tile.dx, tile.rot3), mul(tile.dy, tile.rot3));
+        emission_texture = (tile.weights.x * e1 + tile.weights.y * e2 + tile.weights.z * e3).rgb;
+#else
         emission_texture = hextile_texture(s_emission, tile).rgb;
+#endif
     }
     else
 #endif
@@ -79,7 +102,11 @@ PbrSurface sample_pbr_surface(vec2 texcoord, vec4 vertex_color, vec3 world_norma
 #if !defined(ENGINE_PBR_CAMERA_PASS)
         specular_texture = texture2D(s_specular, uv);
 #endif
+#if defined(ENGINE_PBR_EMISSION_ARRAY)
+        emission_texture = texture2DArray(s_emission, vec3(uv, u_atlas_emission_layer.x)).rgb;
+#else
         emission_texture = texture2D(s_emission, uv).rgb;
+#endif
     }
     vec4 base_sample = base_texture * u_base_color;
     vec4 base_color = base_sample * vertex_color;

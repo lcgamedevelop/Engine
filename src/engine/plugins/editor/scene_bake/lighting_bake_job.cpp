@@ -394,7 +394,9 @@ bool LightingBakeJob::start(const schema::SceneDataT& scene, const Scene& active
             if (!editor::resource_access::load(active_scene.world().resource_loader(), guid,
                                                material) ||
                 !material || !material.data<MaterialResource>() ||
-                material.data<MaterialResource>()->shader_path != "builtin://shaders/pbr" ||
+                (material.data<MaterialResource>()->shader_path != "builtin://shaders/pbr" &&
+                 material.data<MaterialResource>()->shader_path !=
+                     "builtin://shaders/pbr-emission-array") ||
                 material.data<MaterialResource>()->blend_mode != schema::BlendMode::opaque)
             {
                 error = "Static bake contributors require opaque builtin PBR materials";

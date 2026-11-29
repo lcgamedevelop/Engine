@@ -1,6 +1,9 @@
 #include "runtime/render/renderer_callbacks.hpp"
 
+#include "runtime/app/app.hpp"
 #include "runtime/performance/memory_profiling.hpp"
+#include "runtime/resource/virtual_file_system.hpp"
+#include "runtime/utils/hash_utils.hpp"
 
 #include "runtime/performance/function_profile.hpp"
 #include "runtime/performance/profiling.hpp"
@@ -15,6 +18,7 @@
 #include <bimg/bimg.h>
 #include <bx/readerwriter.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -231,21 +235,123 @@ void RenderSystem::RendererCallbacks::profilerEnd()
 #endif
 }
 
-std::uint32_t RenderSystem::RendererCallbacks::cacheReadSize(std::uint64_t)
+namespace
 {
-    ENGINE_PROFILE_FUNCTION();
-    return 0;
+constexpr std::uint32_t maximum_pipeline_bytes = 16U * 1024U * 1024U;
+
+// VkPipelineCacheHeaderVersionOne uses little endian uint32 fields followed by 16 UUID bytes.
+bool valid_pipeline_header(ByteView data)
+{
+    constexpr std::uint8_t prefix[] = {32, 0, 0, 0, 1, 0, 0, 0};
+    return data.size() > 32 && std::memcmp(data.data(), prefix, sizeof(prefix)) == 0 &&
+           std::any_of(data.begin() + 16, data.begin() + 32,
+                       [](std::byte value) { return value != std::byte{}; });
+}
+} // namespace
+
+void RenderSystem::RendererCallbacks::configure_pipeline_cache(bgfx::RendererType::Enum renderer)
+{
+    const std::lock_guard lock(cache_mutex);
+    cache_root.clear();
+    cache_directory.clear();
+    last_cache_hit = false;
+    if (renderer == bgfx::RendererType::Vulkan && App::is_initialized() &&
+        !App::cache_path().empty())
+    {
+        cache_root = App::cache_path() / "vulkan-pso-v1" /
+                     (std::to_string(BGFX_API_VERSION) + "-" + std::to_string(sizeof(void*) * 8));
+    }
 }
 
-bool RenderSystem::RendererCallbacks::cacheRead(std::uint64_t, void*, std::uint32_t)
+std::uint32_t RenderSystem::RendererCallbacks::cacheReadSize(std::uint64_t id)
 {
     ENGINE_PROFILE_FUNCTION();
-    return false;
+    const std::lock_guard lock(cache_mutex);
+    last_cache_hit = false;
+    if (cache_directory.empty())
+    {
+        return 0;
+    }
+    std::error_code error;
+    const auto size = std::filesystem::file_size(cache_directory / hash::hex(id), error);
+    return !error && size > device_header.size() + sizeof(std::uint64_t) &&
+                   size <= maximum_pipeline_bytes + sizeof(std::uint64_t)
+               ? static_cast<std::uint32_t>(size - sizeof(std::uint64_t))
+               : 0;
 }
 
-void RenderSystem::RendererCallbacks::cacheWrite(std::uint64_t, const void*, std::uint32_t)
+bool RenderSystem::RendererCallbacks::cacheRead(std::uint64_t id, void* data, std::uint32_t size)
 {
-    ENGINE_PROFILE_FUNCTION();
+    ENGINE_PROFILE_ZONE("Render.readPipelineCache");
+    const std::lock_guard lock(cache_mutex);
+    last_cache_hit = false;
+    ByteBuffer stored;
+    if (cache_directory.empty() || !data || size <= device_header.size() ||
+        size > maximum_pipeline_bytes ||
+        !VirtualFileSystem::read_file(cache_directory / hash::hex(id), stored, nullptr,
+                                      size + sizeof(std::uint64_t)) ||
+        stored.size() != size + sizeof(std::uint64_t))
+    {
+        return false;
+    }
+    const auto blob = ByteView(stored).first(size);
+    const auto digest = hash::fnv1a(blob, hash::offset ^ id);
+    if (std::memcmp(blob.data(), device_header.data(), device_header.size()) != 0 ||
+        std::memcmp(stored.data() + size, &digest, sizeof(digest)) != 0)
+    {
+        return false;
+    }
+    std::memcpy(data, blob.data(), size);
+    last_cache_id = id;
+    last_cache_hash = digest;
+    last_cache_hit = true;
+    return true;
+}
+
+void RenderSystem::RendererCallbacks::cacheWrite(std::uint64_t id, const void* data,
+                                                std::uint32_t size)
+{
+    ENGINE_PROFILE_ZONE("Render.writePipelineCache");
+    const std::lock_guard lock(cache_mutex);
+    if (cache_root.empty() || !data || size > maximum_pipeline_bytes)
+    {
+        return;
+    }
+    const ByteView blob(static_cast<const std::byte*>(data), size);
+    if (!valid_pipeline_header(blob))
+    {
+        return;
+    }
+    if (cache_directory.empty())
+    {
+        std::copy_n(blob.begin(), device_header.size(), device_header.begin());
+        const auto directory = cache_root / hash::hex(hash::fnv1a(device_header));
+        std::error_code error;
+        std::filesystem::create_directories(directory, error);
+        if (error)
+        {
+            return;
+        }
+        cache_directory = directory;
+    }
+    else if (std::memcmp(blob.data(), device_header.data(), device_header.size()) != 0)
+    {
+        return;
+    }
+    const auto digest = hash::fnv1a(blob, hash::offset ^ id);
+    if (last_cache_hit && id == last_cache_id && digest == last_cache_hash)
+    {
+        last_cache_hit = false;
+        return;
+    }
+    ByteBuffer stored(size + sizeof(digest));
+    std::memcpy(stored.data(), data, size);
+    std::memcpy(stored.data() + size, &digest, sizeof(digest));
+    std::string error;
+    if (!VirtualFileSystem::write_file(cache_directory / hash::hex(id), stored, error))
+    {
+        SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "Pipeline cache write failed: %s", error.c_str());
+    }
 }
 
 void RenderSystem::RendererCallbacks::captureBegin(std::uint32_t, std::uint32_t, std::uint32_t,

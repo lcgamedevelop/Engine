@@ -13,6 +13,7 @@ UNICODE = dict(
     .read_text(encoding="utf-8").splitlines()
 )
 
+import random
 import re
 import subprocess
 import sys
@@ -147,6 +148,10 @@ class AndroidBuildArgumentTest(unittest.TestCase):
             (project_settings / template.name).write_text(
                 template.read_text().replace("code = 1", "code = 0")
             )
+            # The native configure/build step is mocked below. Supply its staged catalog.
+            assets = root / "build/android-arm64-debug/android/assets"
+            assets.mkdir(parents=True)
+            (assets / "catalog.bin").write_bytes(catalog_fixture([resource_entry(b"fixture JS")]))
             commands = []
 
             def record(command):
@@ -234,10 +239,53 @@ class PrepareAndroidAssetsTest(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
+    def test_apk_store_selects_only_precompressed_loose_textures_with_small_outer_savings(self):
+        def texture(encoded, data):
+            table = BufferBuilder(b"ETEX")
+            fields, root = table.table(13)
+            table.number(0, root)
+            table.number(fields[6], 1, "<B")
+            table.pointer(fields[12], len(table.data))
+            table.data.extend(struct.pack("<I4IB3x", 1, 0, len(data), 0, len(data), encoded))
+            table.pointer(fields[8], len(table.data))
+            table.data.extend(struct.pack("<I", len(data)) + data)
+            return bytes(table.data)
+
+        entropy = random.Random(581).randbytes(65536)
+        self.entries = [
+            resource_entry(texture(encoding, data), i, kind=6, path=f"t{i}", module="")
+            for i, (encoding, data) in enumerate([
+                (1, entropy), (2, bytes(len(entropy))), (0, entropy), (1, entropy)
+            ], start=1)
+        ]
+        self.entries[-1]["path"] = "packs/group"
+        self.entries.append(resource_entry(b"fixture JS", 9))
+        self.write_resources()
+        rules = self.root / "apk-asset-store.txt"
+        self.assertEqual(build.stored_asset_paths(self.source, rules), [self.entries[0]["path"]])
+        with mock.patch.object(build, "store_chunked_texture", side_effect=AssertionError):
+            self.assertEqual(build.stored_asset_paths(self.source, rules), [self.entries[0]["path"]])
+        self.entries = self.entries[1:]
+        self.write_resources()
+        self.assertEqual(build.stored_asset_paths(self.source, rules), [])
+
+    def test_apk_stores_zstd_mesh_files_only(self):
+        # Standard Zstandard frame containing one raw "abc" block.
+        compressed = bytes.fromhex("28 b5 2f fd 20 03 19 00 00 61 62 63")
+        self.entries = [resource_entry(b"game"), *[
+            resource_entry(payload, idx, kind=3, path=f"models/m{idx}", module="")
+            for idx, payload in enumerate((compressed, b"plain mesh", compressed), start=2)
+        ]]
+        self.entries[-1]["path"] = "packs/group"
+        self.write_resources()
+        actual = build.stored_asset_paths(self.source, self.root / "apk-asset-store.txt")
+        self.assertEqual(actual, [self.entries[1]["path"]])
+
     def test_skip_native_checks_the_project_assets_in_the_apk(self):
         self.prepare()
         preset = self.root / "build/android-arm64-release"
         preset.mkdir(parents=True)
+        shutil.copytree(self.output, preset / "android/assets")
         cache = preset / "CMakeCache.txt"
         cache.write_text(f"ENGINE_ANDROID_PROJECT:PATH={self.project}\n")
         apk = self.root / "build/android-gradle/release/outputs/apk/release/app-release.apk"
@@ -437,7 +485,7 @@ class PrepareAndroidAssetsTest(unittest.TestCase):
     def test_unknown_resource_kind_preserves_previous_output(self):
         self.prepare()
         previous = self.snapshot()
-        for kind in (21, 255):
+        for kind in (22, 255):
             with self.subTest(kind=kind):
                 self.entries = [
                     self.entries[0],

@@ -539,6 +539,7 @@ bool RenderSystem::initialize_renderer()
             return false;
         }
     }
+    callbacks_->configure_pipeline_cache(init.type);
     init.callback = callbacks_.get();
 #if defined(ENGINE_ENABLE_MEMORY_PROFILING)
     static BgfxCpuAllocator cpu_allocator;
@@ -591,11 +592,6 @@ bool RenderSystem::initialize_renderer()
     if (!frame_output_)
     {
         frame_output_ = std::make_unique<render_detail::FrameOutput>(gpu_memory_.get());
-    }
-    if (!frame_output_->prepare(static_cast<std::uint16_t>(width_),
-                                static_cast<std::uint16_t>(height_)))
-    {
-        return false;
     }
     render_detail::HdrPostProcessPass::initialize_views();
     bgfx::setViewName(render_detail::main_view, "Main window");
@@ -823,15 +819,6 @@ render_detail::FramePrepareStatus RenderSystem::prepare_frame()
         height_ = height;
     }
 
-    if (!frame_output_)
-    {
-        frame_output_ = std::make_unique<render_detail::FrameOutput>(gpu_memory_.get());
-    }
-    if (!frame_output_->prepare(static_cast<std::uint16_t>(width_),
-                                static_cast<std::uint16_t>(height_)))
-    {
-        return Status::failed;
-    }
     advance_screenshots();
     return Status::ready;
 }
@@ -844,6 +831,21 @@ bool RenderSystem::encode_output(Camera camera, const RenderSettings& settings,
     key.kind = movie
                    ? RenderFrameKind::movie
                    : (world_ && world_->scene() ? RenderFrameKind::scene : RenderFrameKind::clear);
+    const auto last_request = screenshot_sequence_;
+    const bool capture_requested =
+        !active_screenshot_ &&
+        std::ranges::any_of(screenshots_, [](const auto& entry)
+                            { return entry.second.snapshot.state == ScreenshotState::waiting_frame; });
+    if (!frame_output_->prepare(static_cast<std::uint16_t>(width_),
+                                static_cast<std::uint16_t>(height_), capture_requested))
+    {
+        return false;
+    }
+    if (capture_requested)
+    {
+        key.capture = bgfx::isValid(frame_output_->target()) ? render_detail::OutputCapture::readable
+                                                             : render_detail::OutputCapture::unavailable;
+    }
     std::optional<render_detail::PreparedMovieFrame> prepared_movie;
     if (movie)
     {
@@ -860,17 +862,13 @@ bool RenderSystem::encode_output(Camera camera, const RenderSettings& settings,
         key.vsm_overlay = vsm_viewer_ || debug_requests_[std::size_t(RenderFeature::vsm_viewer)];
         key.diffuse_capture = capture_status_ == SceneCaptureStatus::pending;
     }
-    const auto last_request = screenshot_sequence_;
-    key.screenshot = !active_screenshot_ &&
-                     std::ranges::any_of(
-                         screenshots_, [](const auto& entry)
-                         { return entry.second.snapshot.state == ScreenshotState::waiting_frame; });
     bool drawn = true;
+    bool display_covered = false;
     const auto encode = [&](OutputPass pass)
     {
         // A failed scene still presents and flushes its already encoded work. Never publish a
         // screenshot or issue dependent draws for a partially rendered frame.
-        if (!drawn && pass != OutputPass::present)
+        if (!drawn && pass != OutputPass::clear && pass != OutputPass::present)
         {
             return true;
         }
@@ -883,9 +881,10 @@ bool RenderSystem::encode_output(Camera camera, const RenderSettings& settings,
         case OutputPass::upload_v:
             return movie_pass_->upload_plane(*movie, 2, *prepared_movie);
         case OutputPass::clear:
-            bgfx::setViewOrder(0, static_cast<std::uint16_t>(device_view_plan_->passes().size()),
-                               device_view_plan_->passes().data());
-            frame_output_->clear(movie ? 0x000000ff : settings.clear_color);
+            if (!display_covered)
+            {
+                frame_output_->clear(movie ? 0x000000ff : settings.clear_color);
+            }
             break;
         case OutputPass::scene:
             bgfx::setViewFrameBuffer(render_detail::main_view, BGFX_INVALID_HANDLE);
@@ -894,7 +893,7 @@ bool RenderSystem::encode_output(Camera camera, const RenderSettings& settings,
             bgfx::setViewRect(render_detail::main_view, 0, 0, static_cast<std::uint16_t>(width_),
                               static_cast<std::uint16_t>(height_));
             bgfx::touch(render_detail::main_view);
-            drawn = draw_scene(camera, settings);
+            drawn = draw_scene(camera, settings, display_covered);
             break;
         case OutputPass::diffuse_capture:
             drawn = draw_diffuse_capture(settings);
@@ -927,6 +926,8 @@ bool RenderSystem::encode_output(Camera camera, const RenderSettings& settings,
         return true;
     };
     engine::FramePlanError error;
+    bgfx::setViewOrder(0, static_cast<std::uint16_t>(device_view_plan_->passes().size()),
+                       device_view_plan_->passes().data());
     if (!render_graph_->execute_output(key, encode, error))
     {
         SDL_LogError(SDL_LOG_CATEGORY_RENDER, "Output graph failed at pass %u: %s",
