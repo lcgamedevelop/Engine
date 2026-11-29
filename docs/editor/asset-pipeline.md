@@ -74,7 +74,7 @@ DCC 集成采用 USD 交换场景，专有材质与数据由 DCC 适配插件转
 
 模型格式与配置见[FBX / USD 导入](../plugins/editor/model-import.md)，材质参数与 Shader 绑定见[渲染模块](../runtime/rendering.md)。
 
-多张 UI 图片可通过项目中的 `.atlas` 源文件组织成纹理页。[图集配置与子图坐标](texture-atlas.md)
+项目通过 `.atlas` 绑定 PNG 文件及目录，将同一区域的 3D 材质小图组织为原生纹理数组，或将 UI 图片拼成二维纹理页。[区域图集与材质绑定](texture-atlas.md)
 
 ## 图片与半浮点纹理
 
