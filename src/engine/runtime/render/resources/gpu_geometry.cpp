@@ -22,6 +22,7 @@ struct StaticVertexSource
     const schema::MeshDataT& mesh;
     std::span<const GpuVertex> packed;
     const schema::MeshStaticRenderDataT* baked = nullptr;
+    mesh_storage::StaticAttributeFormat format;
 };
 
 namespace
@@ -49,14 +50,8 @@ bool shares_meshlet_indices(const schema::MeshletDataT& meshlets,
            equal_indices(mesh_storage::meshlet_indices(meshlets, regular), regular);
 }
 
-enum class VertexStorage
-{
-    aligned,
-    static_float,
-    static_white
-};
-
-bgfx::VertexLayout make_vertex_layout(VertexStorage storage, bool include_position = true)
+bgfx::VertexLayout make_vertex_layout(const mesh_storage::StaticAttributeFormat* format,
+                                      bool include_position = true)
 {
     ENGINE_PROFILE_FUNCTION();
     bgfx::VertexLayout layout;
@@ -68,12 +63,14 @@ bgfx::VertexLayout make_vertex_layout(VertexStorage storage, bool include_positi
     layout.add(bgfx::Attrib::Normal, 3, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Tangent, 4, bgfx::AttribType::Float)
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float);
-    const bool white = storage == VertexStorage::static_white;
+    const bool white = format && format->white;
+    const bool zero_lightmap = format && format->zero_lightmap_uv;
     layout
         .add(bgfx::Attrib::Color0, 4, white ? bgfx::AttribType::Uint8 : bgfx::AttribType::Float,
              white)
-        .add(bgfx::Attrib::TexCoord1, 2, bgfx::AttribType::Float);
-    if (storage == VertexStorage::aligned)
+        .add(bgfx::Attrib::TexCoord1, zero_lightmap ? 4 : 2,
+             zero_lightmap ? bgfx::AttribType::Uint8 : bgfx::AttribType::Float, zero_lightmap);
+    if (!format)
     {
         layout.skip(sizeof(GpuVertex::padding));
     }
@@ -81,7 +78,7 @@ bgfx::VertexLayout make_vertex_layout(VertexStorage storage, bool include_positi
     return layout;
 }
 
-bool write_static_vertices(const StaticVertexSource& source, bool white,
+bool write_static_vertices(const StaticVertexSource& source,
                            std::uint8_t* positions, std::size_t position_stride,
                            std::uint8_t* attributes, std::size_t attribute_stride)
 {
@@ -94,11 +91,11 @@ bool write_static_vertices(const StaticVertexSource& source, bool white,
         std::memcpy(positions + index * position_stride, position, sizeof(position));
         if (!source.baked)
         {
-            mesh_storage::write_static_attribute(source.packed[index], white,
+            mesh_storage::write_static_attribute(source.packed[index], source.format,
                                                  attributes + index * attribute_stride);
         }
     }
-    const auto width = mesh_storage::static_attribute_stride(white);
+    const auto width = source.format.stride();
     return !source.baked || (count && mesh_storage::unpack_static_attributes(
         source.mesh, {attributes, (count - 1) * attribute_stride + width}, attribute_stride));
 }
@@ -117,11 +114,11 @@ bgfx::VertexLayout position_layout()
     return layout;
 }
 
-const bgfx::Memory* copy_vertex_data(const StaticVertexSource& source, VertexStorage storage,
+const bgfx::Memory* copy_vertex_data(const StaticVertexSource& source, bool aligned,
                                      std::uint16_t stride, std::uint32_t attribute_offset)
 {
     ENGINE_PROFILE_FUNCTION();
-    if (storage == VertexStorage::aligned)
+    if (aligned)
     {
         return bgfx::copy(source.packed.data(), static_cast<std::uint32_t>(source.mesh.vertices.size() * stride));
     }
@@ -136,7 +133,7 @@ const bgfx::Memory* copy_vertex_data(const StaticVertexSource& source, VertexSto
         const auto end = source.mesh.vertices.size() * position_bytes;
         std::memset(memory.get() + end, 0, attribute_offset - end);
     }
-    if (!write_static_vertices(source, storage == VertexStorage::static_white, memory.get(),
+    if (!write_static_vertices(source, memory.get(),
                                separate ? position_bytes : stride,
                                memory.get() + (separate ? attribute_offset : position_bytes),
                                separate ? attribute_bytes : stride))
@@ -164,8 +161,7 @@ bool GpuGeometry::StaticVertexPage::create(GpuMemoryTracker* tracker, SceneScope
                                             std::uint64_t scene)
 {
     ENGINE_PROFILE_FUNCTION();
-    const auto layout = make_vertex_layout(
-        white ? VertexStorage::static_white : VertexStorage::static_float, false);
+    const auto layout = make_vertex_layout(&format, false);
     positions =
         bgfx::createDynamicVertexBuffer(capacity, position_layout(), BGFX_BUFFER_COMPUTE_READ);
     if (!bgfx::isValid(positions))
@@ -208,7 +204,7 @@ bool GpuGeometry::StaticVertexPage::store(const StaticVertexSource& source, std:
     constexpr auto position_stride = sizeof(GpuVertex::position);
     auto points = std::make_unique_for_overwrite<std::uint8_t[]>(count * position_stride);
     auto values = std::make_unique_for_overwrite<std::uint8_t[]>(count * attribute_stride_);
-    if (!write_static_vertices(source, white, points.get(), position_stride,
+    if (!write_static_vertices(source, points.get(), position_stride,
                                values.get(), attribute_stride_))
     {
         return false;
@@ -384,7 +380,7 @@ bool GpuGeometry::create_base_indices(mesh_storage::MeshIndexView source,
 bgfx::VertexLayout GpuGeometry::vertex_layout()
 {
     ENGINE_PROFILE_FUNCTION();
-    return make_vertex_layout(VertexStorage::aligned);
+    return make_vertex_layout(nullptr);
 }
 
 bool GpuGeometry::vertices_ready() const noexcept
@@ -442,7 +438,7 @@ bgfx::VertexLayout GpuGeometry::vector_layout()
     return layout;
 }
 
-bool GpuGeometry::store_vertices(VertexPages& pages, const StaticVertexSource& source, bool white,
+bool GpuGeometry::store_vertices(VertexPages& pages, const StaticVertexSource& source,
                                  GpuMemoryTracker* tracker, SceneScopeId scope,
                                  std::uint64_t scene)
 {
@@ -455,13 +451,13 @@ bool GpuGeometry::store_vertices(VertexPages& pages, const StaticVertexSource& s
     for (const auto& candidate : pages)
     {
         auto page = candidate.lock();
-        if (page && page->white == white && page->store(source, first_vertex_))
+        if (page && page->format == source.format && page->store(source, first_vertex_))
         {
             page_ = std::move(page);
             return true;
         }
     }
-    auto page = std::make_shared<StaticVertexPage>(white);
+    auto page = std::make_shared<StaticVertexPage>(source.format);
     if (!page->create(tracker, scope, scene) || !page->store(source, first_vertex_))
     {
         return false;
@@ -515,11 +511,9 @@ bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
     }
     const auto pool = baked && baked->index_keys.size() == data->lods.size() + 1
                           ? index_pool : nullptr;
-    const StaticVertexSource source{*data, packed, baked};
-    const auto storage = !data->skin.empty()    ? VertexStorage::aligned
-                         : data->colors.empty() ? VertexStorage::static_white
-                                                : VertexStorage::static_float;
-    auto layout = make_vertex_layout(storage);
+    const StaticVertexSource source{*data, packed, baked, mesh_storage::static_attribute_format(*data)};
+    const bool aligned = !data->skin.empty();
+    auto layout = make_vertex_layout(aligned ? nullptr : &source.format);
     const auto stride = layout.getStride();
     const auto vertex_bytes = std::uint64_t{data->vertices.size()} * stride;
     if (vertex_bytes > std::numeric_limits<std::uint32_t>::max())
@@ -591,17 +585,16 @@ bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
         ENGINE_PROFILE_ZONE("Render.geometryBuffersSubmit");
         vertex_count = static_cast<std::uint32_t>(data->vertices.size());
         const auto* caps = bgfx::getCaps();
-        const bool split_streams = storage != VertexStorage::aligned && !data->vertices.empty() &&
+        const bool split_streams = !aligned && !data->vertices.empty() &&
                                    caps->limits.maxVertexStreams >= 2;
         const bool use_page =
             split_streams && pages && data->meshlets &&
             data->vertices.size() <= StaticVertexPage::capacity &&
-            store_vertices(*pages, source, storage == VertexStorage::static_white, tracker, scope,
-                           scene);
+            store_vertices(*pages, source, tracker, scope, scene);
         std::uint32_t attribute_offset = 0;
         if (!use_page && split_streams)
         {
-            const auto attributes = make_vertex_layout(storage, false);
+            const auto attributes = make_vertex_layout(&source.format, false);
             const auto attribute_stride = attributes.getStride();
             const auto position_bytes = data->vertices.size() * sizeof(GpuVertex::position);
             const auto first = (position_bytes + attribute_stride - 1) / attribute_stride;
@@ -621,7 +614,7 @@ bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
         }
         if (!use_page)
         {
-            const auto* bytes = copy_vertex_data(source, storage, stride, attribute_offset);
+            const auto* bytes = copy_vertex_data(source, aligned, stride, attribute_offset);
             if (!bytes)
             {
                 release();

@@ -12,10 +12,19 @@
 namespace engine::mesh_storage
 {
 // Attribute order matches the static vertex layout: normal, tangent, UV0, color, UV1.
-constexpr std::size_t static_attribute_stride(bool white) noexcept
+struct StaticAttributeFormat
 {
-    return white ? 48 : 60;
-}
+    bool white;
+    bool zero_lightmap_uv;
+
+    [[nodiscard]] constexpr std::size_t stride() const noexcept
+    {
+        return (white ? 48U : 60U) - (zero_lightmap_uv ? 4U : 0U);
+    }
+    bool operator==(const StaticAttributeFormat&) const = default;
+};
+
+[[nodiscard]] StaticAttributeFormat static_attribute_format(const schema::MeshDataT& mesh) noexcept;
 
 [[nodiscard]] bool pack_render_vertices(const schema::MeshDataT& mesh,
                                         std::span<const schema::MeshVertex> positions,
@@ -23,7 +32,7 @@ constexpr std::size_t static_attribute_stride(bool white) noexcept
                                         std::vector<render_detail::GpuVertex>& output,
                                         std::array<float, 3>& minimum,
                                         std::array<float, 3>& maximum);
-void write_static_attribute(const render_detail::GpuVertex& vertex, bool white,
+void write_static_attribute(const render_detail::GpuVertex& vertex, StaticAttributeFormat format,
                             std::uint8_t* destination) noexcept;
 // Empty output checks the entire correction stream without allocating an attribute buffer.
 // Otherwise write each native vertex attribute directly to its destination stride.

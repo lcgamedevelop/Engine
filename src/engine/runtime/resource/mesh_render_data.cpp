@@ -78,26 +78,43 @@ bool pack_render_vertices(const schema::MeshDataT& data,
     return true;
 }
 
-void write_static_attribute(const render_detail::GpuVertex& vertex, bool white,
+StaticAttributeFormat static_attribute_format(const schema::MeshDataT& mesh) noexcept
+{
+    return {mesh.colors.empty(), mesh.optimize_storage && lightmap_texcoord_count(mesh) == 0};
+}
+
+// UNORM8 reconstructs the missing float2 as (+0,+0), also preserving the implicit Z/W
+// defaults for shaders declaring a wider vertex input.
+constexpr std::array<std::uint8_t, 4> zero_lightmap_attribute{0, 0, 0, 255};
+
+void write_static_attribute(const render_detail::GpuVertex& vertex, StaticAttributeFormat format,
                             std::uint8_t* destination) noexcept
 {
     using render_detail::GpuVertex;
     static_assert(offsetof(GpuVertex, padding) - offsetof(GpuVertex, normal) ==
-                  static_attribute_stride(false));
-    static_assert(static_attribute_stride(false) - sizeof(GpuVertex::color) + 4 ==
-                  static_attribute_stride(true));
+                  StaticAttributeFormat{false, false}.stride());
     const auto* fields =
         reinterpret_cast<const std::uint8_t*>(&vertex) + offsetof(GpuVertex, normal);
-    if (!white)
-    {
-        std::memcpy(destination, fields, static_attribute_stride(false));
-        return;
-    }
     constexpr auto prefix = offsetof(GpuVertex, color) - offsetof(GpuVertex, normal);
-    std::memcpy(destination, fields, prefix);
-    std::memset(destination + prefix, 0xff, 4);
-    std::memcpy(destination + prefix + 4, vertex.lightmap_texcoord,
-                sizeof(vertex.lightmap_texcoord));
+    const auto color_end = prefix + (format.white ? 4U : sizeof(vertex.color));
+    if (format.white)
+    {
+        std::memcpy(destination, fields, prefix);
+        std::memset(destination + prefix, 0xff, 4);
+    }
+    else
+    {
+        std::memcpy(destination, fields, color_end);
+    }
+    if (format.zero_lightmap_uv)
+    {
+        std::memcpy(destination + color_end, zero_lightmap_attribute.data(), 4);
+    }
+    else
+    {
+        std::memcpy(destination + color_end, vertex.lightmap_texcoord,
+                    sizeof(vertex.lightmap_texcoord));
+    }
 }
 
 namespace
@@ -164,8 +181,8 @@ bool unpack_static_attributes(const schema::MeshDataT& mesh, std::span<std::uint
                               std::size_t stride) noexcept
 {
     const auto count = mesh.vertices.size();
-    const bool white = mesh.colors.empty();
-    const auto width = static_attribute_stride(white);
+    const auto format = static_attribute_format(mesh);
+    const auto width = format.stride();
     const auto valid_count = [count](std::size_t size) { return !size || size == count; };
     if (!mesh.static_render || count == 0 || !valid_count(tangent_count(mesh)) ||
         !valid_count(texcoord_count(mesh)) || !valid_count(lightmap_texcoord_count(mesh)) ||
@@ -213,7 +230,7 @@ bool unpack_static_attributes(const schema::MeshDataT& mesh, std::span<std::uint
             auto* dst = output.data() + i * stride;
             std::memcpy(dst, basis.data(), sizeof(basis));
             std::memcpy(dst + sizeof(basis), first.data(), sizeof(first));
-            if (white)
+            if (format.white)
             {
                 std::memset(dst + sizeof(basis) + sizeof(first), 0xff, 4);
             }
@@ -223,7 +240,14 @@ bool unpack_static_attributes(const schema::MeshDataT& mesh, std::span<std::uint
                 const std::array<float, 4> rgba{c.r(), c.g(), c.b(), c.a()};
                 std::memcpy(dst + sizeof(basis) + sizeof(first), rgba.data(), sizeof(rgba));
             }
-            std::memcpy(dst + width - sizeof(second), second.data(), sizeof(second));
+            if (format.zero_lightmap_uv)
+            {
+                std::memcpy(dst + width - 4, zero_lightmap_attribute.data(), 4);
+            }
+            else
+            {
+                std::memcpy(dst + width - sizeof(second), second.data(), sizeof(second));
+            }
         }
     }
     return cursor.empty();
