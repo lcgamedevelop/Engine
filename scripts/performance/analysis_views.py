@@ -102,12 +102,25 @@ def frame_breakdown(events, self_events, frame_zone, window_ns):
 
 def native_view_timings(messages, first, last, statistics_of):
     records = {"cpuView": {}, "gpuView": {}, "gpuFrame": {}}
+    workloads = {}
     for row in messages:
         if not first <= int(row["total_ns"]) < last:
             continue
         message = row["MessageName"]
         if message == "Bgfx.profilerStackImbalance":
             raise ValueError("The bgfx profiler emitted unbalanced begin/end callbacks")
+        if message.startswith("Render.viewWorkload "):
+            sample = json.loads(message.removeprefix("Render.viewWorkload "))
+            counts = sample["counts"]
+            view_id, source_frame = sample["viewId"], sample["sourceFrame"]
+            if (type(view_id) is not int or not 0 <= view_id <= 65535 or
+                    type(source_frame) is not int or not 0 <= source_frame <= 0xffffffff or
+                    not isinstance(counts, dict) or not counts or
+                    any(not name or type(count) is not int or count < 0 for name, count in counts.items())):
+                raise ValueError("Invalid render view workload")
+            if workloads.setdefault((view_id, source_frame), counts) != counts:
+                raise ValueError("Conflicting workloads for one GPU view and source frame")
+            continue
         for kind in records:
             prefix = "Render." + kind + " "
             if not message.startswith(prefix):
@@ -134,6 +147,10 @@ def native_view_timings(messages, first, last, statistics_of):
     gpu_frames = defaultdict(list)
     for value in records["gpuView"].values():
         gpu_frames[value["sourceFrame"]].append(value)
+    buffers_by_frame = defaultdict(list)
+    for value in records["gpuFrame"].values():
+        buffers_by_frame[value["sourceFrame"]].append(value)
+    view_shares = defaultdict(list)
     unions = []
     group_spans = defaultdict(list)
     for frame, rows in sorted(gpu_frames.items()):
@@ -142,8 +159,17 @@ def native_view_timings(messages, first, last, statistics_of):
             raise ValueError("Native view clocks differ within one GPU source frame")
         frequency = next(iter(frequencies))
         intervals = defaultdict(list)
+        view_intervals = defaultdict(list)
         for row in rows:
             intervals[row["group"]].append((row["begin"], row["end"]))
+            view_intervals[row["viewId"]].append((row["begin"], row["end"]))
+        buffers = buffers_by_frame[frame]
+        if len(buffers) == 1 and buffers[0]["frequency"] == frequency:
+            buffer = buffers[0]
+            duration = buffer["end"] - buffer["begin"]
+            for view_id, spans in view_intervals.items():
+                if duration > 0 and all(buffer["begin"] <= a <= b <= buffer["end"] for a, b in spans):
+                    view_shares[view_id].append(100 * interval_union(spans) / duration)
         for group, spans in intervals.items():
             group_spans[group].append(interval_union(spans) * 1000 / frequency)
         union_ms = interval_union((row["begin"], row["end"]) for row in rows) * 1000 / frequency
@@ -155,8 +181,18 @@ def native_view_timings(messages, first, last, statistics_of):
         frames = sorted(view.pop("source_frames"))
         normalized.append({**view, "cpu_ms": statistics_of(view["cpu_ms"]),
             "gpu_ms": statistics_of(view["gpu_ms"]), "gpu_source_frames": frames,
+            "gpu_frame_share_percent": statistics_of(view_shares[view["view_id"]]),
             "gpu_available": bool(view["gpu_ms"])})
-    return {"views": normalized, "gpu_view_frames": unions,
+    gpu_keys = {(value["viewId"], value["sourceFrame"]) for value in records["gpuView"].values()}
+    counters = defaultdict(list)
+    for (view_id, frame), counts in workloads.items():
+        for name, count in counts.items():
+            counters[view_id, name].append((count, (view_id, frame) in gpu_keys))
+    workload_metrics = [{"view_id": view_id, "name": name,
+                         "counts": statistics_of([count for count, matched in samples]),
+                         "gpu_matched_frames": sum(matched for count, matched in samples)}
+                        for (view_id, name), samples in sorted(counters.items())]
+    return {"views": normalized, "gpu_view_frames": unions, "workload_metrics": workload_metrics,
         "gpu_view_frame_count": len(gpu_frames),
         "gpu_group_spans": [{"group": group, "gpu_ms": statistics_of(spans)}
             for group, spans in sorted(group_spans.items())],

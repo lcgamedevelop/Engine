@@ -816,6 +816,8 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
         previous->direct_instance_batches += stats.direct_instance_batches;
         previous->direct_instances += stats.direct_instances;
         previous->direct_triangles += stats.direct_triangles;
+        previous->indirect_batches += stats.indirect_batches;
+        previous->indirect_commands += stats.indirect_commands;
     }
     return true;
 }
