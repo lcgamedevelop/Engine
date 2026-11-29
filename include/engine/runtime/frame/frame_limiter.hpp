@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 
 namespace engine
 {
@@ -18,6 +19,7 @@ public:
 
 private:
     std::chrono::steady_clock::time_point frame_start_{};
+    std::optional<std::chrono::steady_clock::time_point> previous_deadline_;
     std::int32_t target_frame_rate_ = -1;
     bool frame_started_ = false;
 };
