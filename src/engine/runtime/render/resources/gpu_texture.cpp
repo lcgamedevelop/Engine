@@ -388,7 +388,8 @@ bool PreparedTexture::prepare(std::size_t total_bytes)
 }
 
 bool GpuTexture::create(PreparedTexture& prepared, GpuMemoryTracker* tracker,
-                        SceneScopeId scope, std::uint64_t scene)
+                        SceneScopeId scope, std::uint64_t scene,
+                        const std::shared_ptr<std::atomic_uint64_t>& queued_bytes)
 {
     ENGINE_PROFILE_FUNCTION();
     release();
@@ -403,15 +404,33 @@ bool GpuTexture::create(PreparedTexture& prepared, GpuMemoryTracker* tracker,
     const bgfx::Memory* initial = nullptr;
     if (prepared.initial_image)
     {
-        // Transfer the worker buffer to bgfx; the render thread can consume it after this step.
-        auto owner = std::make_unique<TextureStagingPixels>(std::move(prepared.pixels));
-        initial = bgfx::makeRef(owner->bytes.data(), static_cast<std::uint32_t>(owner->bytes.size()),
-                                [](void*, void* storage)
-                                { delete static_cast<TextureStagingPixels*>(storage); }, owner.get());
+        if (!queued_bytes)
+        {
+            return false;
+        }
+        struct QueuedImage
+        {
+            TextureStagingPixels pixels;
+            std::shared_ptr<std::atomic_uint64_t> reserved;
+        };
+        auto owner = std::make_unique<QueuedImage>(std::move(prepared.pixels), queued_bytes);
+        const auto size = static_cast<std::uint32_t>(owner->pixels.bytes.size());
+        initial = bgfx::makeRef(
+            owner->pixels.bytes.data(), size,
+            [](void*, void* storage)
+            {
+                std::unique_ptr<QueuedImage> image(static_cast<QueuedImage*>(storage));
+                const auto bytes = image->pixels.bytes.size();
+                auto reserved = std::move(image->reserved);
+                image.reset();
+                reserved->fetch_sub(bytes, std::memory_order_relaxed);
+            },
+            owner.get());
         if (!initial)
         {
             return false;
         }
+        queued_bytes->fetch_add(size, std::memory_order_relaxed);
         owner.release();
         prepared.view = {};
     }

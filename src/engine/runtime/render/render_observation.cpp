@@ -72,7 +72,7 @@ bool RenderSystem::memory_snapshot(std::string_view guid, std::uint32_t limit,
     }
     if (preparation_)
     {
-        output.texture_staging_reserved_bytes = preparation_->staging_bytes;
+        output.texture_staging_reserved_bytes = preparation_->reserved_staging_bytes();
         for (const auto& work : preparation_->retired_work)
         {
             output.retired_texture_staging_reserved_bytes += work->reserved_bytes;

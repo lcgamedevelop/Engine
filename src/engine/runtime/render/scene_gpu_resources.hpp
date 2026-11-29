@@ -23,6 +23,7 @@
 #include "runtime/render/scene_draw.hpp"
 
 #include <array>
+#include <atomic>
 #include <compare>
 #include <deque>
 #include <future>
@@ -262,6 +263,13 @@ struct RenderSystem::RenderPreparation
     bool discover = true;
     bool ibl_dirty = true;
     std::uint64_t staging_bytes = 0;
+    // bgfx can consume an initial image after its originating scene is gone.
+    std::shared_ptr<std::atomic_uint64_t> queued_image_bytes = std::make_shared<std::atomic_uint64_t>(0);
+
+    [[nodiscard]] std::uint64_t reserved_staging_bytes() const noexcept
+    {
+        return staging_bytes + queued_image_bytes->load(std::memory_order_relaxed);
+    }
     std::size_t active_jobs = 0;
     std::map<const Resource*, std::shared_ptr<render_detail::TexturePrepareWork>> textures;
     std::set<const Resource*> ready_textures;

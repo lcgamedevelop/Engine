@@ -835,7 +835,8 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                     return fail(
                         "Unsupported texture format or indivisible mip exceeds staging budget");
                 }
-                if (work.part.bytes > config_.texture_staging_bytes - state.staging_bytes)
+                const auto available = config_.texture_staging_bytes - state.reserved_staging_bytes();
+                if (work.part.bytes > available)
                 {
                     ++item;
                     continue;
@@ -844,7 +845,6 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                 {
                     return fail("Incremental Basis preparation requires a render task domain");
                 }
-                const auto available = config_.texture_staging_bytes - state.staging_bytes;
                 work.reserved_bytes = work.part.batch_size(
                     std::min<std::uint64_t>(available, maximum));
                 state.upload_total[item->first] += work.reserved_bytes;
@@ -893,6 +893,11 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                 break;
             }
             const auto remaining = config_.upload_bytes_per_step - uploaded;
+            // A caller can reduce its per-step upload budget between preparing and consuming a chain.
+            if (work.part.initial_image && work.reserved_bytes > config_.upload_bytes_per_step)
+            {
+                work.part.initial_image = false;
+            }
             if (work.part.initial_image && work.reserved_bytes > remaining)
             {
                 ++item;
@@ -900,7 +905,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
             }
             auto [texture, inserted] = resources.textures.try_emplace(item->first);
             if (inserted && !texture->second.create(work.part, gpu_memory_.get(), creation_scope,
-                                                     creation_scene))
+                                                     creation_scene, state.queued_image_bytes))
             {
                 return fail("Cannot create GPU texture");
             }
@@ -1391,7 +1396,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
     {
         ENGINE_PROFILE_ZONE("Render.prepareProgress");
         state.progress.generation = state.generation;
-        state.progress.staging_bytes = state.staging_bytes;
+        state.progress.staging_bytes = state.reserved_staging_bytes();
         state.progress.discovery_complete =
             std::none_of(state.dirty_nodes.begin(), state.dirty_nodes.end(), includes) &&
             !targets.ibl_dirty;
@@ -1443,7 +1448,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                                targets.stage == target_steps
                            ? RenderPrepareStatus::ready
                            : RenderPrepareStatus::preparing;
-        ENGINE_PROFILE_PLOT("Render.textureStagingBytes", static_cast<double>(state.staging_bytes));
+        ENGINE_PROFILE_PLOT("Render.textureStagingBytes", static_cast<double>(state.progress.staging_bytes));
         output = state.progress;
     }
 #if defined(ENGINE_ENABLE_TRACY)
@@ -1603,7 +1608,7 @@ void RenderSystem::collect_preparation(bool wait) noexcept
             submit_frame();
         }
     } while (wait && !state.retired_scenes.empty());
-    state.progress.staging_bytes = state.staging_bytes;
+    state.progress.staging_bytes = state.reserved_staging_bytes();
 }
 
 void RenderSystem::release_scene() noexcept

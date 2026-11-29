@@ -9,6 +9,7 @@
 
 #include <bgfx/bgfx.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -82,7 +83,8 @@ struct GpuTexture
 
     // 调用前释放旧句柄；失败后的部分初始化由 release 或析构清理。
     [[nodiscard]] bool create(PreparedTexture& prepared, GpuMemoryTracker* tracker = nullptr,
-                              SceneScopeId scope = {}, std::uint64_t scene = 0);
+                              SceneScopeId scope = {}, std::uint64_t scene = 0,
+                              const std::shared_ptr<std::atomic_uint64_t>& queued_bytes = {});
     [[nodiscard]] bool upload(const PreparedTexture& part);
     void release() noexcept;
     [[nodiscard]] bool matches(ResourceHandle source) const noexcept
