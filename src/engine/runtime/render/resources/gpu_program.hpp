@@ -52,6 +52,8 @@ struct GpuProgram
     bgfx::ShaderHandle vertex_shader = BGFX_INVALID_HANDLE;
     bgfx::ShaderHandle fragment_shader = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle program = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle single_sun_program = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle instanced_single_sun_program = BGFX_INVALID_HANDLE;
     bgfx::ShaderHandle pbr_opaque_shader = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle pbr_opaque_program = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle instanced_pbr_opaque_program = BGFX_INVALID_HANDLE;

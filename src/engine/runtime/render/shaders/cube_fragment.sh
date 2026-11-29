@@ -16,9 +16,11 @@
 #include <bgfx_shader.sh>
 #include "pbr_helpers.sh"
 #include "material_helpers.sh"
+#if !defined(ENGINE_PBR_SINGLE_SUN)
 #define ENGINE_VSM 1
 #define ENGINE_VSM_DEPTH_RANGES 1
 SAMPLER2D(s_virtual_shadow, 10);
+#endif
 SAMPLER2D(s_lightmap, 6);
 // Baked lightmap, probe, the lightmap slot holding depth ranges, local face range layout.
 uniform vec4 u_lighting_params;
@@ -29,10 +31,14 @@ uniform vec4 u_lighting_params;
 #else
 #include "pbr_surface.sh"
 #endif
+#if defined(ENGINE_PBR_SINGLE_SUN)
+uniform vec4 u_single_sun[2];
+#else
 #include "rvt_surface.sh"
 #include "cluster/lighting.sh"
 #include "local_shadow_helpers.sh"
 #include "vsm/vsm_fragment.sh"
+#endif
 SAMPLER2D(s_ambient_occlusion, 11);
 SAMPLERCUBE(s_ibl_irradiance, 12);
 SAMPLERCUBE(s_ibl_prefilter, 13);
@@ -81,7 +87,9 @@ void main()
     vec3 view_dir = pbr_view_direction(u_camera_position.xyz, v_world_position);
     PbrSurface surface = sample_pbr_surface(v_texcoord0, v_color0, v_world_normal,
                                           v_world_tangent, view_dir);
+#if !defined(ENGINE_PBR_SINGLE_SUN)
     apply_rvt(surface,v_world_position,v_world_normal);
+#endif
     vec3 color = surface.base_color.rgb;
     vec3 environment_specular = vec3_splat(0.0);
     float reflection_attenuation = 0.0;
@@ -165,9 +173,14 @@ void main()
         color = (color + environment_lighting) * indirect_occlusion;
         environment_specular *= indirect_occlusion;
         reflection_attenuation = indirect_occlusion;
-        float view_depth = max(-mul(u_view, vec4(v_world_position, 1.0)).z, 0.0);
         PbrDirectTerms direct_terms = pbr_prepare_direct(v_world_normal, surface.normal,
                                                         normal_view, surface.roughness);
+#if defined(ENGINE_PBR_SINGLE_SUN)
+        color += direct_light(v_world_position, world_dx, world_dy, surface.normal,
+                              v_world_normal, view_dir, surface.base_color.rgb, surface.metallic,
+                              direct_terms, surface.specular_color, surface.smoothness);
+#else
+        float view_depth = max(-mul(u_view, vec4(v_world_position, 1.0)).z, 0.0);
         // Directional lights are global; the cluster list only stores bounded local lights.
         for (uint index = 0u; index < uint(u_cluster_counts.w); ++index)
         {
@@ -188,6 +201,7 @@ void main()
                                   surface.metallic, direct_terms, surface.specular_color,
                                   surface.smoothness);
         }
+#endif
     }
     color += surface.emission;
     if (u_capture_mode.x > 0.5)
@@ -217,7 +231,9 @@ void main()
     }
     float output_alpha = u_surface.y > 0.5 ? surface.base_color.a : (unlit ? 0.0 : 1.0);
     if (u_surface.y > 1.5) color *= output_alpha;
+#if !defined(ENGINE_PBR_SINGLE_SUN)
     color = vsm_debug_surface(color, v_world_position);
+#endif
     gl_FragData[0] = vec4(clamp(color, vec3_splat(0.0), vec3_splat(65504.0)), output_alpha);
     gl_FragData[1] = vec4(environment_specular, reflection_attenuation);
 }

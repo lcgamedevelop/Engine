@@ -45,6 +45,8 @@ struct SceneDrawView
     const ClusteredLightingPass* cluster = nullptr;
     const ShadowFrame* shadow = nullptr;
     std::uint32_t shadow_light = UINT32_MAX;
+    bool single_sun = false;
+    std::array<std::array<float, 4>, 2> sun_light{};
     float shadow_bias = 0;
     float inverse_shadow_size = 0;
     float near_clip = 0.1F;

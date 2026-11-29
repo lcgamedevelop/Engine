@@ -32,6 +32,8 @@ bool RenderSystem::SceneGpuResources::initialize()
     normal_transform = bgfx::createUniform("u_normal_transform", bgfx::UniformType::Mat4);
     camera_position =
         bgfx::createUniform("u_camera_position", bgfx::UniformFreq::View, bgfx::UniformType::Vec4);
+    single_sun_light =
+        bgfx::createUniform("u_single_sun", bgfx::UniformFreq::View, bgfx::UniformType::Vec4, 2);
     light_direction =
         bgfx::createUniform("u_light_direction", bgfx::UniformFreq::View, bgfx::UniformType::Vec4);
     light_color =
@@ -82,6 +84,7 @@ bool RenderSystem::SceneGpuResources::initialize()
     for (auto uniform : {frame_time_uniform,
                          normal_transform,
                          camera_position,
+                         single_sun_light,
                          light_direction,
                          light_color,
                          ambient,
@@ -185,6 +188,7 @@ void RenderSystem::SceneGpuResources::release() noexcept
     for (auto uniform : {frame_time_uniform,
                          normal_transform,
                          camera_position,
+                         single_sun_light,
                          light_direction,
                          light_color,
                          ambient,
@@ -224,6 +228,7 @@ void RenderSystem::SceneGpuResources::release() noexcept
     frame_time_uniform = BGFX_INVALID_HANDLE;
     normal_transform = BGFX_INVALID_HANDLE;
     camera_position = BGFX_INVALID_HANDLE;
+    single_sun_light = BGFX_INVALID_HANDLE;
     light_direction = BGFX_INVALID_HANDLE;
     light_color = BGFX_INVALID_HANDLE;
     ambient = BGFX_INVALID_HANDLE;
@@ -272,6 +277,7 @@ std::uint32_t RenderSystem::SceneGpuResources::resource_count() const noexcept
                           static_cast<std::uint32_t>(bgfx::isValid(frame_time_uniform)) +
                           static_cast<std::uint32_t>(bgfx::isValid(normal_transform)) +
                           static_cast<std::uint32_t>(bgfx::isValid(camera_position)) +
+                          static_cast<std::uint32_t>(bgfx::isValid(single_sun_light)) +
                           static_cast<std::uint32_t>(bgfx::isValid(light_direction)) +
                           static_cast<std::uint32_t>(bgfx::isValid(light_color)) +
                           static_cast<std::uint32_t>(bgfx::isValid(ambient)) +
@@ -373,6 +379,8 @@ std::uint32_t RenderSystem::SceneGpuResources::resource_count() const noexcept
                  static_cast<std::uint32_t>(bgfx::isValid(program.fragment_shader)) +
                  static_cast<std::uint32_t>(bgfx::isValid(program.program)) +
                  static_cast<std::uint32_t>(bgfx::isValid(program.pbr_opaque_shader)) +
+                 static_cast<std::uint32_t>(bgfx::isValid(program.single_sun_program)) +
+                 static_cast<std::uint32_t>(bgfx::isValid(program.instanced_single_sun_program)) +
                  static_cast<std::uint32_t>(bgfx::isValid(program.pbr_opaque_program)) +
                  static_cast<std::uint32_t>(bgfx::isValid(program.instanced_pbr_opaque_program)) +
                  static_cast<std::uint32_t>(bgfx::isValid(program.surface_shader)) +

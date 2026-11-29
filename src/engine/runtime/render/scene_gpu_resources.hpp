@@ -118,6 +118,7 @@ struct RenderSystem::SceneGpuResources
     render_detail::TextureTable textures;
     bgfx::UniformHandle normal_transform = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle camera_position = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle single_sun_light = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle light_direction = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle light_color = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle ambient = BGFX_INVALID_HANDLE;
