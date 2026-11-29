@@ -2,6 +2,8 @@
 
 本页只维护可复用的工具、口径和已知边界。性能采样由明确的性能任务触发；默认一个场景、一对前后结果，出现噪声或结论不足时才增加轮次。当前渲染数据见[性能基线](../testing.md#渲染性能基线)，不在多份文档重复维护。
 
+查找待测的渲染阶段、资源流程与对应指标，见[渲染与资源优化盘点](render-resource-optimization.md)。
+
 ## 开关与职责
 
 - `ENGINE_ENABLE_TRACY` 默认 OFF；开启时目标私有链接同版本 Tracy on-demand 客户端，公开核心接口不依赖 Tracy。
@@ -15,6 +17,14 @@
 - Tracy 依赖特性同时启用 bgfx 的 `profiler` 特性。配置检查实际导入库是否公开 `BGFX_CONFIG_PROFILER=1`，不能只给引擎头文件补宏冒充后端已启用。现有 `RendererCallbacks` 将内部 begin/end 回调桥接到 Tracy，复制临时视图名称，并保持按线程配对；Engine／System 基础框架仍不依赖 Tracy。
 - bgfx 状态面板由已有 MCP 开关控制，与 Tracy 构建开关独立，默认关闭。
 - Tracy 构建只在采集器连接期间启用 bgfx 视图时间戳采样，不显示统计面板；连接状态在可绘制帧准备时更新，断开后停止阶段采样，避免日常运行持续承担原生通道拆分开销。`Bgfx.cpu/gpu*Ms` 按反射、阴影、深度、材质表面、不透明、AO、SSR、透明、后处理、呈现、Meshlet、RVT 和 VSM 反馈分组。GPU 分组图只描述对应已完成帧的有效记录；原始 `Render.cpuView`、`Render.gpuView` 和 `Render.gpuFrame` 消息分别保留计数器、频率和 GPU 源帧号，离线去重，不丢弃独立延迟返回的视图。
+
+### 在新模块添加采样点
+
+在模块实现中包含 `runtime/performance/profiling.hpp`。在待测代码块入口加 `ENGINE_PROFILE_ZONE("Render.collectView")` 一类的固定名称，采集器会按线程记录该 CPU 代码块的执行区间。用 `ENGINE_PROFILE_PLOT("Render.visibleMeshes", count)` 一类的数值标记观测工作量。名称应标明模块与含义，单位固定；需要额外遍历或汇总时，把统计放在 `ENGINE_PROFILE_CONNECTED()` 条件内。标记随 `ENGINE_ENABLE_TRACY` 编译，下一次采集后可在报告中按原名查看。
+
+按渲染视图统计场景网格时，引擎在提交完成后发送 `Render.viewWorkload`，用 `viewId` 和 `sourceFrame` 关联延迟返回的 GPU 时间戳。`counts` 保存具名的非负整数，例如绘制次数、间接命令槽和直接绘制的三角形数。新增计数只需在采样处写入名称和值，报告自动展示采样数、P50、P95 和与 GPU 计时匹配的帧数。缺项表示该指标未采集，实测为零的计数保留为零。
+
+GPU 视图耗时来自后端时间戳。移动分块 GPU 上，单个渲染通道内的时间戳可能随瓦片重复执行。只有设备能为该范围提供可靠的经过时间时，才解读组内 GPU 耗时。设备提供视图级计时时，可结合该视图实际提交的绘制和间接命令数量定位工作量。计算实际内存带宽，需在同一时间窗取得硬件读写字节数与持续时间。
 
 ## 分段与内存
 
@@ -99,6 +109,14 @@ Metal 阶段计数器只接受当前校准采样区间内、完整且有序的�
 5. 固定负载比较一对结果；只在波动、失败或未解释退化时追加。没有分阶段采样时，只报告整体耗时，不能宣称具体函数的加速比例。
 6. 原始产物放独立记录根目录的 `records/performance/raw/<run>/`，失败结果不覆盖；每轮保留截图、文档快照、源码补丁、参数、版本指纹和完整采样资料。记录根目录由 `ENGINE_RECORDS_ROOT` 或忽略的 `.cache/record-storage.json` 显式配置；每轮开始先检查外置卷；不可用时使用显式配置的 `fallbackRoot` 内置备用目录，两处使用相同分类且不写回旧记录目录。结束时正常停止本次项目和进程；当前摘要更新到[测试文档](../testing.md)，不追加会话流水账。
 
+### Android 实际上屏与画面对照
+
+先在实体设备的正式 Release 包中记录正常场景。固定机位、输出分辨率、活动模型与画质，待场景可见并完成准备后，再采应用 SurfaceView 的实际呈现时间。可用 `adb shell dumpsys SurfaceFlinger --list` 查出应用图层，用 `--latency <图层名>` 读取该层时间戳。第二列为实际呈现时间，单位纳秒。保留单调、有效、去重后的时间戳，并在环形缓冲覆盖的时间内轮询。每次报告写明有效帧间隔数、实际持续时间、FPS 和 P95。60 FPS 对应 16.67 毫秒的整帧预算。
+
+遇到长帧时，按同一 GPU 源帧比较各视图的有效时间戳，再确定要改的通道。屏幕刷新率、游戏更新次数和 GPU 忙碌率各有独立含义。单项效果用同机位的原始、单项变更、恢复三段对照。恢复时要核对场景已重新就绪及截图内容，特别是隐藏过模型或曾切换场景的情况。将截图与正式速度采样分开，记录画面差异所在的表面和固定像素区域。
+
+通用渲染修复落在引擎对应通道，适用条件从运行状态和设备能力得出。由内容决定的取舍保存在模型导入参数、材质或场景组件中。两者都用正式资源管线重新生成运行包，并保留能复现差异的画面或现有回归用例。
+
 ## 工具使用
 
 仓库工具位于 [scripts/performance](../../scripts/performance/)。分析器接收已有 trace，不启动引擎；采集包装器只创建官方 capture 子进程，可选只读同机 RSS，不终止目标进程。
@@ -140,10 +158,14 @@ macOS/Linux 采集示例，`--pid` 为已核对的同机引擎 PID，不能用�
 ```sh
 python3 scripts/performance/capture.py \
   --capture build/performance-tools/capture/capture/tracy-capture \
+  --csvexport build/performance-tools/analyze/csvexport/tracy-csvexport \
+  --frameexport build/performance-tools/analyze/tracy-frameexport \
   --output "$ENGINE_RECORDS_ROOT/records/performance/raw/before-6" \
   --metadata "$ENGINE_RECORDS_ROOT/records/performance/raw/metadata.json" \
   --pid <engine-pid> --seconds 35
 ```
+
+同时传入两个导出工具时，这条命令采集后自动生成 `analysis/summary.json` 和采集目录顶层的单文件中文 `report.html`。只需原始记录时可同时省略两项。分析失败会返回非零，并保留 `capture.tracy` 与 `analysis.log`，可针对原记录重新分析。
 
 包装器通过 PTY 确认官方连接消息，避免 stdout 缓冲造成“未连接”的误判；连接超时不执行任何场景操作。RSS 默认约 0.5 秒采一次，并校验 PID 的启动身份。远端客户端可指定 `--address`、`--port`，省略 `--pid`；设备内存另外采集。Windows 可直接用同版本官方 capture/GUI 保存 trace，再使用相同离线流程，当前包装器不宣称支持 Windows 进程采样。
 
@@ -182,12 +204,17 @@ xcrun xctrace export --input recording.trace \
 
 完整宿主帧、关键阶段、实际 bgfx 回调和原生视图记录应由具体测试流程按目标检查，不能仅以 trace 文件存在判定采集完成。分析器拒绝交叉的 CPU 区间、缺失的自身时间、倒序的原生时间戳及回调失配；失败保留原始输入。根帧的直接阶段覆盖率只说明顶层区间包住了多少时间，不表示所有函数已细分；线程覆盖与等待都是墙钟观测，不是 CPU 利用率。
 
+### Android 真机采集
+
+Android 分析包与原生符号、Tracy 端口、Perfetto 同窗采样、GPU 厂商计数器和离线查询见[Android 性能工具使用指南](android-profiling-tools.md)。读取结果时先对齐实际上屏、引擎 GPU 源帧和驱动通道，再区分提交线程的运行与等待、着色时间和外存等待。设备级计数的通道归属以重叠窗口为限。实际读数及适用场景见[Android 真机不透明绘制基线](../testing.md#android-真机不透明绘制基线)。
+
 ## 统计口径
 
 - 帧报告均值、P50/P95/P99/max、样本数及实际吞吐；说明分位数算法，保持两版一致。
 - CPU 区间区分自身工作、子区间与等待，父子 inclusive 不相加；CPU/GPU 异步数据不能直接相减定位热点。
 - RenderViewStats 是场景网格统计；阴影、后处理等总提交另取 bgfx Stats。合批可以减少 draw，不能减少应绘制实例或三角形。
 - GPU 时间保留有效性与每条记录的 `gpuFrameNum`；没有可用时间时写“不可用”，不填零或以 CPU 墙钟替代。Metal 等后端的视图区间可能共享编码器、相互重叠，命令缓冲区间也可能跨流水帧重叠，不能相加成独占 Shader 工作时间或代替实际吞吐。
+- 逐视图报告按 GPU 平均耗时降序排列。占比只用同一 GPU 源帧、同一时钟域且被命令缓冲计时完整覆盖的样本计算，并列出匹配样本数；缺少有效匹配时占比显示为不可用。
 - 进程 RSS、CPU 暂存、纹理与 RenderTarget 估算分别报告，不能混称显存或内存收益；未测的项明确留空。
 - 图像、功能与生命周期先满足契约；不能以降画质、少绘制、少算物理步或放宽容差换取性能结论。
 - 场景和参数不同只能分别报告，不能算严格加速比例。短样本不代表持续热负载、完整首帧或移动设备性能。

@@ -1,5 +1,6 @@
 #include "runtime/engine.hpp"
 #include "runtime/engine_config.hpp"
+#include "runtime/frame/frame_deadline.hpp"
 #include "runtime/system/system.hpp"
 
 #include <cstdio>
@@ -176,9 +177,48 @@ bool check_frame_rate()
                   "configuration sets the frame limit and shutdown cancels pending frame pacing");
 }
 
+bool check_frame_deadlines()
+{
+    using namespace std::chrono_literals;
+    using engine::frame_detail::Clock;
+    using engine::frame_detail::frame_deadline;
+    const Clock::time_point start{};
+    const auto period = std::chrono::duration_cast<Clock::duration>(1s) / 60;
+    auto previous = frame_deadline(start, start + 2ms, period, std::nullopt);
+    if (!expect(previous == start + period, "first frame waits for its own period"))
+    {
+        return false;
+    }
+    for (int frame = 2; frame <= 240; ++frame)
+    {
+        const auto next = *previous + 200us;
+        previous = frame_deadline(next, next + 2ms, period, previous);
+        if (!expect(previous == start + frame * period, "small wake delays do not accumulate"))
+        {
+            return false;
+        }
+    }
+    const auto next = *previous + 200us;
+    previous = frame_deadline(next, next + 18ms, period, previous);
+    if (!expect(!previous, "overloaded frame drops its deadline without waiting") ||
+        !expect(!frame_deadline(next + 18ms, next + 36ms, period, previous),
+                "sustained overload skips every wait"))
+    {
+        return false;
+    }
+    const auto recovered = next + 36ms;
+    const auto paused = recovered + 5s;
+    return expect(frame_deadline(recovered, recovered + 1ms, period, previous) ==
+                      recovered + period,
+                  "recovery after overload starts a full period") &&
+           expect(frame_deadline(paused, paused + 1ms, period, recovered + period) ==
+                      paused + period,
+                  "resume discards an old pacing phase");
+}
+
 } // namespace
 
 int main()
 {
-    return check_framework() && check_frame_rate() ? 0 : 1;
+    return check_framework() && check_frame_rate() && check_frame_deadlines() ? 0 : 1;
 }

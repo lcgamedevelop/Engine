@@ -115,8 +115,9 @@ bool meshlet_index_compaction_supported() noexcept
 {
     ENGINE_PROFILE_FUNCTION();
     const auto* caps = bgfx::getCaps();
-    return meshlet_supported() && (caps->supported & BGFX_CAPS_DRAW_INDIRECT_COUNT) == 0 &&
-           caps->limits.maxBlits >= 8;
+    return meshlet_supported() && caps->limits.maxBlits >= 8 &&
+           (caps->rendererType == bgfx::RendererType::Vulkan ||
+            (caps->supported & BGFX_CAPS_DRAW_INDIRECT_COUNT) == 0);
 }
 
 MeshletCullPass::~MeshletCullPass() noexcept

@@ -1,4 +1,5 @@
 add_executable(engine_framework_test runtime/core/engine_test.cpp)
+target_include_directories(engine_framework_test PRIVATE "${PROJECT_SOURCE_DIR}/src/engine")
 target_link_libraries(engine_framework_test PRIVATE engine::core)
 engine_apply_options(engine_framework_test)
 add_test(NAME engine.framework COMMAND engine_framework_test)

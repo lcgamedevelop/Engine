@@ -31,7 +31,7 @@ public:
     void begin(const float* view, const float* projection, bool combined_depth);
     [[nodiscard]] std::uint64_t identify_depth(const SceneDrawView& draw,
                                                const RenderFrameData& frame,
-                                               const ViewDrawList& list, bool include_surface);
+                                               const ViewDrawList& list, bool before_submission);
     [[nodiscard]] bool has_surface(std::uint64_t revision) const noexcept
     {
         return revision != 0 && revision == surface_revision_;

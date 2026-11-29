@@ -3,6 +3,7 @@
 #include "runtime/performance/function_profile.hpp"
 
 #include "runtime/render/gpu_memory_tracker.hpp"
+#include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/resource/mesh_storage.hpp"
 #include "runtime/resource/resource_reference.hpp"
 #include "runtime/resource/types/texture_resource.hpp"
@@ -35,7 +36,7 @@ struct GpuGeometry
     struct StaticVertexPage
     {
         static constexpr std::uint32_t capacity = 65536;
-        explicit StaticVertexPage(bool white_color) : white(white_color)
+        explicit StaticVertexPage(mesh_storage::StaticAttributeFormat layout) : format(layout)
         {
             ENGINE_PROFILE_FUNCTION_PROBE();
         }
@@ -49,7 +50,7 @@ struct GpuGeometry
         void release_range(std::uint32_t first, std::uint32_t count) noexcept;
         [[nodiscard]] std::uint64_t byte_size() const noexcept;
 
-        const bool white;
+        const mesh_storage::StaticAttributeFormat format;
         bgfx::DynamicVertexBufferHandle positions = BGFX_INVALID_HANDLE;
         bgfx::DynamicVertexBufferHandle attributes = BGFX_INVALID_HANDLE;
         [[no_unique_address]] GpuMemoryAllocation memory;
@@ -147,7 +148,7 @@ struct GpuGeometry
 
 private:
     [[nodiscard]] bool store_vertices(VertexPages& pages, const StaticVertexSource& source,
-                                      bool white, GpuMemoryTracker* tracker, SceneScopeId scope,
+                                      GpuMemoryTracker* tracker, SceneScopeId scope,
                                       std::uint64_t scene);
     [[no_unique_address]] GpuMemoryAllocation memory_;
     std::shared_ptr<StaticVertexPage> page_;

@@ -38,6 +38,11 @@ public:
     }
     [[nodiscard]] bool begin_opaque_depth(const float* view, const float* projection);
     // clear_color 沿用显示空间 RGBA8 语义，解码为线性值后参与统一曝光和色调映射。
+    [[nodiscard]] bool isolate_opaque_depth(bool enabled);
+    [[nodiscard]] std::uint64_t allocation_revision() const noexcept
+    {
+        return allocation_revision_;
+    }
     void begin_scene(std::uint32_t clear_color, bool depth_prepared);
     [[nodiscard]] bgfx::FrameBufferHandle scene_framebuffer() const noexcept;
     [[nodiscard]] bgfx::TextureHandle opaque_color() const noexcept
@@ -48,12 +53,12 @@ public:
     [[nodiscard]] bgfx::TextureHandle opaque_specular() const noexcept
     {
         ENGINE_PROFILE_FUNCTION_PROBE();
-        return specular_;
+        return ssr_enabled_ ? specular_ : bgfx::TextureHandle{bgfx::kInvalidHandle};
     }
     [[nodiscard]] bgfx::TextureHandle scene_color() const noexcept
     {
         ENGINE_PROFILE_FUNCTION_PROBE();
-        return reuse_opaque_color_ ? color_ : final_color_;
+        return reuse_opaque_color() ? color_ : final_color_;
     }
     void begin_transparency(bgfx::TextureHandle frozen_scene, const float* view,
                             const float* projection);
@@ -63,6 +68,10 @@ public:
     void release() noexcept;
 
 private:
+    [[nodiscard]] bool reuse_opaque_color() const noexcept
+    {
+        return ssr_enabled_ && samples_ > 1;
+    }
     [[nodiscard]] bool initialize_resources();
     void release_bloom() noexcept;
     void release_targets() noexcept;
@@ -75,6 +84,10 @@ private:
     bgfx::UniformHandle output_ = BGFX_INVALID_HANDLE;
     bgfx::VertexBufferHandle fullscreen_ = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle black_ = BGFX_INVALID_HANDLE;
+    std::uint64_t allocation_revision_ = 0;
+    bool isolated_depth_ = false;
+    bgfx::TextureHandle transparent_depth_ = BGFX_INVALID_HANDLE;
+    bgfx::FrameBufferHandle isolated_framebuffer_ = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle color_ = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle specular_ = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle final_color_ = BGFX_INVALID_HANDLE;
@@ -88,7 +101,7 @@ private:
     std::uint16_t width_ = 0;
     std::uint16_t height_ = 0;
     std::uint8_t samples_ = 1;
-    bool reuse_opaque_color_ = false;
+    bool ssr_enabled_ = false;
     std::array<std::uint16_t, 2> bloom_widths_{};
     std::array<std::uint16_t, 2> bloom_heights_{};
 };

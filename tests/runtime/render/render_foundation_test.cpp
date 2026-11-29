@@ -14,6 +14,7 @@
 #include "runtime/render/passes/meshlet_graph.hpp"
 #include "runtime/render/passes/output_graph.hpp"
 #include "runtime/render/passes/ssr_graph.hpp"
+#include "runtime/render/passes/scene_graph.hpp"
 #include "runtime/render/render_constants.hpp"
 #include "runtime/render/render_submission.hpp"
 #include "runtime/render/render_system.hpp"
@@ -321,6 +322,39 @@ bool check_meshlet_graph()
                   "an empty meshlet sample reads newly cleared counters") &&
            expect(check({.draws = true, .sample = true}, {clear_counters, cull, read_counters}),
                   "sampling without compaction reads the cull counters");
+}
+
+bool check_retained_opaque_scene()
+{
+    using namespace engine::render_detail;
+    SceneGraphKey key{};
+    key.ao = key.reuse_surface = key.text = key.extensions = key.capture = true;
+    engine::FrameGraphPlan plan;
+    engine::FramePlanError error;
+    for (const bool reuse : {false, true, false})
+    {
+        key.reuse_opaque = reuse;
+        if (!expect(compile_main_scene(plan, key, error), "Compile scene with retained HDR inputs"))
+        {
+            return false;
+        }
+        const auto scheduled = plan.passes();
+        const auto has = [&](ScenePass pass)
+        {
+            return std::ranges::find(scheduled, static_cast<engine::FramePassId>(pass)) !=
+                   scheduled.end();
+        };
+        if (!expect(has(ScenePass::sky) == !reuse && has(ScenePass::opaque) == !reuse,
+                    "Render sky and opaque geometry when their inputs change") ||
+            !expect(has(ScenePass::freeze) && has(ScenePass::transparent) && has(ScenePass::text) &&
+                    has(ScenePass::extensions) && has(ScenePass::tone_map) &&
+                    has(ScenePass::linear_capture),
+                    "Retained opaque inputs preserve transparent, extension and capture consumers"))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool check_effect_graphs()
@@ -1532,7 +1566,7 @@ bool check_textures(test_support::ResourceServices& services, engine::Scene& sce
 
 int main()
 {
-    if (!check_rvt_page_publication() || !check_frame_graph() || !check_meshlet_graph() || !check_effect_graphs() ||
+    if (!check_rvt_page_publication() || !check_frame_graph() || !check_meshlet_graph() || !check_retained_opaque_scene() || !check_effect_graphs() ||
         !check_hdr_view_order())
     {
         return 1;

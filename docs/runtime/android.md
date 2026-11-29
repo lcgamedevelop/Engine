@@ -42,6 +42,6 @@ adb -s emulator-5580 shell am force-stop org.engine.minimal
 adb -s emulator-5580 shell am start -n org.engine.minimal/.EngineActivity --ez v8_smoke true
 ```
 
-`emulator-5580` 为命令示例；使用前通过 `adb devices` 确认实际序列号并替换。已有进程要改用不同启动参数时，先用 `adb -s <serial> shell am force-stop org.engine.minimal` 停止本应用，再重新启动；不需要清除模拟器或应用数据。模拟器必须提供 Vulkan；软件 Vulkan 也可验证功能，但不能用来衡量真机 GPU 性能。
+`emulator-5580` 为命令示例；使用前通过 `adb devices` 确认实际序列号并替换。已有进程要改用不同启动参数时，先用 `adb -s <serial> shell am force-stop org.engine.minimal` 停止本应用，再重新启动；不需要清除模拟器或应用数据。模拟器必须提供 Vulkan。启用宿主加速时，模拟器可通过 gfxstream 将 Vulkan 工作交给宿主 GPU；macOS 上可由 MoltenVK 转到 Metal。记录实际选中的 GPU 和驱动。模拟器的帧率用于同一宿主上的版本对照，目标手机的着色、分块与带宽成本以该设备采样为准。[Android 图形加速模式](https://developer.android.com/studio/run/emulator-acceleration) · [真机性能工具使用指南](android-profiling-tools.md)
 
 资源同步、应用目录和热重载见[资源同步](../plugins/editor/resource-sync.md#android-资源同步与热重载)。其他平台构建见[构建指南](../building.md)。

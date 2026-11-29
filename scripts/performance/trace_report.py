@@ -38,6 +38,9 @@ def write_reports(summaries, output, labels=None):
         return escape(locale['zones'].get(name,name))
     def marker(name):
         return label(name)+'<code>'+escape(name)+'</code>'
+    def search_box():
+        hint=escape(locale['search'])
+        return f'<input type="search" class="filter" aria-label="{hint}" placeholder="{hint}">'
     def heading(key):
         return '<h2>'+locale[key]+'</h2>'
     def value(stats,key='mean'):
@@ -137,24 +140,34 @@ def write_reports(summaries, output, labels=None):
             [[escape(row['thread'])+' / '+(locale['main_thread'] if row['main'] else locale['worker_thread']),
               number(row['covered_ms'],missing),number(row['wait_related_ms'],missing),
               number(row['covered_window_percent'],missing)+' %'] for row in cpu.get('threads',[])])
-        body+=heading('hotspots')+'<input type="search" class="filter" placeholder="'+locale['search']+'">'
+        body+=heading('hotspots')+'<div>'+search_box()
         rows=[]
-        for zone in sorted(data['zones'],key=lambda row:row['self_ms'].get('sum',0),reverse=True)[:50]:
-            rows.append([marker(zone['name'])+'<small>'+locale['source']+': '+escape(zone['source'])+':'+str(zone['line'])+'</small>',
-                escape(zone['thread']),zone['self_ms'].get('count',0),
-                number(zone['self_ms'].get('sum',0)/max(cpu.get('frames',0),1),missing),value(zone['self_ms'])])
-        body+=table([locale['marker'],locale['thread'],locale['calls'],locale['self_per_frame']+' ms',locale['call_mean']+' ms'],rows,'hotspots')
+        for zone in sorted(data['zones'],key=lambda row:row['self_ms'].get('sum',0),reverse=True):
+            stats=zone['self_ms']
+            rows.append([marker(zone['name'])+'<small>'+locale['source']+': '+escape(zone['source'])+':'+escape(zone['line'])+'</small>',
+                escape(zone['thread']),stats.get('count',0),
+                number(stats.get('sum',0)/max(cpu.get('frames',0),1),missing),value(stats),value(stats,'p95')])
+        columns=[locale['marker'],locale['thread'],locale['calls'],locale['self_per_frame']+' ms',
+                 locale['call_mean']+' ms',locale['self_p95']+' ms']
+        body+=table(columns,rows[:50],'hotspots')
+        if len(rows)>50:
+            body+='<details><summary>'+locale['remaining_zones']+' ('+str(len(rows)-50)+')</summary>'
+            body+=table(columns,rows[50:],'hotspots')+'</details>'
+        body+='</div>'
         views=data.get('renderer_views',{})
         body+=heading('gpu_views')+'<p>'+locale['gpu_note']+'</p>'
         rows=[]
-        for view in views.get('views',[]):
+        for view in sorted(views.get('views',[]),key=lambda row: row['gpu_ms'].get('mean',-1),reverse=True):
             source_frames=view.get('gpu_source_frames',[])
+            share=view.get('gpu_frame_share_percent',{})
             rows.append([view['view_id'],escape(locale['groups'][view['group']])+'<code>'+escape(view['name'])+'</code>',
                 view['gpu_ms'].get('count',0) if view['gpu_available'] else missing,
-                value(view['gpu_ms']),value(view['gpu_ms'],'p95'),value(view['cpu_ms']),
+                value(view['gpu_ms']),value(view['gpu_ms'],'p95'),value(share,'p50'),
+                share.get('count',0),value(view['cpu_ms']),
                 f'{source_frames[0]} — {source_frames[-1]}' if source_frames else missing])
         body+=table([locale['view'],locale['pass'],locale['sample_count'],locale['gpu_mean']+' ms',
-            locale['gpu_p95']+' ms',locale['cpu_mean']+' ms',locale['source_frames']],rows)
+            locale['gpu_p95']+' ms',locale['gpu_share_p50'],locale['gpu_share_frames'],
+            locale['cpu_mean']+' ms',locale['source_frames']],rows)
         absent=views.get('missing_gpu_view_ids',[])
         body+='<p>'+locale['gpu_missing']+': '+(escape(', '.join(map(str,absent))) if absent else '—')+'</p>'
         if views.get('gpu_group_spans'):
@@ -184,6 +197,13 @@ def write_reports(summaries, output, labels=None):
                   row['execution_ms']['count'],value(row['execution_ms'],'p50'),
                   value(row['execution_ms'],'p95')] for row in native['views']])
             body+='</details>'
+        metrics=views.get('workload_metrics',[])
+        if metrics:
+            body+=heading('recorded_view_counts')+'<p>'+locale['recorded_view_counts_note']+'</p>'
+            body+=table([locale['view'],locale['metric'],locale['sample_count'],
+                         locale['gpu_matched_frames'],locale['p50'],locale['p95']],
+                [[row['view_id'],escape(row['name']),row['counts']['count'],row['gpu_matched_frames'],
+                  value(row['counts'],'p50'),value(row['counts'],'p95')] for row in metrics])
         workload=meta.get('actualSettings',{}).get('submissions',{}).get('views',[])
         if workload:
             body+=heading('view_work')+'<p>'+locale['view_work_note']+'</p>'
@@ -202,6 +222,18 @@ def write_reports(summaries, output, labels=None):
             rows.append([escape(text)+'<code>'+escape(key)+'</code>',
                 number(val/1048576 if is_bytes and val is not None else val,missing)+(' MiB' if is_bytes and val is not None else '')])
         body+=table([locale['metric'],locale['value']],rows)
+        if data['plots']:
+            body+='<details><summary>'+locale['sampled_plots']+' ('+str(len(data['plots']))+')</summary>'
+            body+='<div>'+search_box()
+            rows=[]
+            for name,stats in sorted(data['plots'].items()):
+                title=locale['plots'].get(name)
+                caption=(escape(title) if title else '')+'<code>'+escape(name)+'</code>'
+                rows.append([caption,stats['count'],
+                             *(format(stats[key],'.12g') if stats.get(key) is not None else missing
+                               for key in ('mean','p95'))])
+            body+=table([locale['metric'],locale['sample_count'],locale['mean'],locale['p95']],rows)
+            body+='</div></details>'
         body+=heading('queue')
         groups=data.get('task_queue',{}).get('groups',[])
         if groups:
@@ -220,7 +252,17 @@ def write_reports(summaries, output, labels=None):
         body+=heading('repro')+'<p>'+locale['repro_note']+'</p><code>'+escape(data['trace'])+\
             '</code><code>SHA256: '+escape(data['trace_sha256'])+'</code><code>'+escape(path)+'</code></section>'
     css='''body{font:16px/1.6 system-ui,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;background:#f5f6f8;color:#20252b}h1{font-size:1.7rem}h2{font-size:1.25rem;margin-top:28px}section{border-top:2px solid #8193a4;margin-top:24px}table{border-collapse:collapse;width:100%;font-size:14px}td,th{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid #c7cfd8}code,small{display:block;font-size:12px;overflow-wrap:anywhere}code{font-family:ui-monospace,monospace;color:#495b70}.tree{border-left:2px solid #b5c2d0;padding-left:10px;margin:10px 0}.tree p{font-size:13px;margin:4px 0}summary{cursor:pointer}input{font:inherit;max-width:100%;box-sizing:border-box}svg{width:100%;height:180px;color:#3376b8}.warning{color:#a0411c}@media(prefers-color-scheme:dark){body{background:#171b21;color:#e1e7ee}code{color:#b5cce6}td,th{border-color:#566270}.warning{color:#ffbe8d}svg{color:#82b8ee}}@media(max-width:600px){body{padding:0 10px}table,tbody,tr,td{display:block}thead{display:none}tr{border-bottom:2px solid #9aabbc;margin-bottom:12px}td:before{content:attr(data-label)": ";font-weight:650}.tree{padding-left:6px}h1{font-size:1.4rem}}'''
-    script='''for(const input of document.querySelectorAll('.filter')){input.oninput=()=>{for(const row of input.nextElementSibling.querySelectorAll('tbody tr'))row.hidden=!row.textContent.toLowerCase().includes(input.value.toLowerCase());};}'''
+    css+='[hidden]{display:none!important}'
+    script='''for(const input of document.querySelectorAll('.filter')){
+        const container=input.parentElement;
+        const rows=container.querySelectorAll('tbody tr');
+        const overflow=container.querySelector('details');
+        input.oninput=()=>{
+            const query=input.value.trim().toLowerCase();
+            for(const row of rows) row.hidden=!row.textContent.toLowerCase().includes(query);
+            if(overflow) overflow.open=Boolean(query && overflow.querySelector('tbody tr:not([hidden])'));
+        };
+    }'''
     document='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+locale['title']+'</title><style>'+css+'</style><body>'+body+'<script>'+script+'</script></body></html>'
     output=Path(output)
     output.parent.mkdir(parents=True,exist_ok=True)

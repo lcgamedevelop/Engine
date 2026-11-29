@@ -14,7 +14,9 @@
 #include "runtime/world/world_system.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 
 namespace engine
 {
@@ -22,6 +24,26 @@ namespace
 {
 constexpr auto feature_count = static_cast<std::size_t>(RenderFeature::count);
 constexpr std::size_t maximum_debug_lines = 65536;
+#if defined(ENGINE_ENABLE_TRACY)
+void profile_view_workload(const RenderViewStats& row)
+{
+    std::array<char, 384> message;
+    const int count = std::snprintf(
+        message.data(), message.size(),
+        "Render.viewWorkload {\"viewId\":%u,\"sourceFrame\":%u,\"counts\":{\"draws\":%u,"
+        "\"indirectDraws\":%u,\"indirectCommands\":%u,\"directInstances\":%u,\"directTriangles\":%"
+        "llu}}",
+        static_cast<unsigned int>(row.view_id), static_cast<unsigned int>(row.frame_number),
+        static_cast<unsigned int>(row.draw_calls), static_cast<unsigned int>(row.indirect_batches),
+        static_cast<unsigned int>(row.indirect_commands),
+        static_cast<unsigned int>(row.direct_instances),
+        static_cast<unsigned long long>(row.direct_triangles));
+    if (count > 0 && static_cast<std::size_t>(count) < message.size())
+    {
+        ENGINE_PROFILE_MESSAGE(message.data(), static_cast<std::size_t>(count));
+    }
+}
+#endif
 
 bool finite(const Vec3& value)
 {
@@ -242,9 +264,18 @@ void RenderSystem::publish_features() noexcept
     {
         return;
     }
+#if defined(ENGINE_ENABLE_TRACY)
+    const bool profile_workload = ENGINE_PROFILE_CONNECTED();
+#endif
     for (auto& row : scene_resources_->view_stats)
     {
         row.frame_number = frame_number_;
+#if defined(ENGINE_ENABLE_TRACY)
+        if (profile_workload)
+        {
+            profile_view_workload(row);
+        }
+#endif
         if (row.view_id == render_detail::main_view)
         {
             row.meshlet_gpu = meshlet_culling_ ? meshlet_culling_->statistics() : MeshletGpuStats{};

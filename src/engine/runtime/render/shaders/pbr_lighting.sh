@@ -2,13 +2,20 @@
 // bgfx and The Forge attribution is retained in fs_cube.sc and pbr_helpers.sh.
 #ifndef ENGINE_PBR_LIGHTING_SH
 #define ENGINE_PBR_LIGHTING_SH
-vec3 direct_light(bool directional, uint index, ClusterLightData light, vec3 world_position,
+vec3 direct_light(
+#if !defined(ENGINE_PBR_SINGLE_SUN)
+                  bool directional, uint index, ClusterLightData light,
+#endif
+                  vec3 world_position,
                   vec3 world_dx, vec3 world_dy,
                   vec3 normal, vec3 base_normal, vec3 view_dir, vec3 base_color,
                   float metallic, PbrDirectTerms terms, vec3 specular_color, float smoothness)
 {
-    vec3 light_dir = -light.direction_outer.xyz;
     float attenuation = 1.0;
+#if defined(ENGINE_PBR_SINGLE_SUN)
+    vec3 light_dir = -u_single_sun[0].xyz;
+#else
+    vec3 light_dir = -light.direction_outer.xyz;
     vec3 light_offset = vec3_splat(0.0);
     float light_distance = 0.0;
     if (!directional)
@@ -26,6 +33,7 @@ vec3 direct_light(bool directional, uint index, ClusterLightData light, vec3 wor
                                        light.kind_inner.y, angle);
         }
     }
+#endif
     // A normal map describes detail on the interpolated base surface; it must
     // not admit direct light through the opposite side of that surface. The
     // product also handles back-facing double-sided materials. This uses the
@@ -35,15 +43,23 @@ vec3 direct_light(bool directional, uint index, ClusterLightData light, vec3 wor
         return vec3_splat(0.0);
     }
     float n_dot_l = saturate(dot(normal, light_dir));
+#if defined(ENGINE_PBR_SINGLE_SUN)
+    const bool empirical = false;
+#else
     bool empirical = u_material.z > 1.5;
+#endif
     // Preserve Blinn-Phong's empirical highlight when the mapped normal faces away.
     if (attenuation <= 0.0 || (!empirical && n_dot_l <= 0.0))
     {
         return vec3_splat(0.0);
     }
     float visibility = 1.0;
+#if defined(ENGINE_PBR_SINGLE_SUN)
+    if (u_shadow_settings.w > 0.5)
+#else
     if (directional && u_shadow_settings.w > 0.5 &&
         abs(float(index) - u_shadow_settings.z) < 0.5)
+#endif
     {
 #if defined(ENGINE_VSM)
         if (!sample_vsm_visibility(world_position, world_dx, world_dy, visibility))
@@ -52,10 +68,12 @@ vec3 direct_light(bool directional, uint index, ClusterLightData light, vec3 wor
             visibility = shadow_visibility(world_position, world_dx, world_dy);
         }
     }
+#if !defined(ENGINE_PBR_SINGLE_SUN)
     if (!directional)
     {
         visibility *= local_shadow_visibility(light, world_position, -light_offset, light_distance);
     }
+#endif
     if (visibility <= 0.0)
     {
         return vec3_splat(0.0);
@@ -101,7 +119,11 @@ vec3 direct_light(bool directional, uint index, ClusterLightData light, vec3 wor
         diffuse *= pbr_bump_shadowing(terms, light_dir);
         response = (diffuse + (u_capture_mode.x > 0.5 ? vec3_splat(0.0) : specular)) * n_dot_l;
     }
+#if defined(ENGINE_PBR_SINGLE_SUN)
+    vec3 radiance = u_single_sun[1].rgb * u_single_sun[1].w;
+#else
     vec3 radiance = light.color_intensity.rgb * light.color_intensity.w;
+#endif
     return response * radiance * attenuation * visibility;
 }
 

@@ -19,7 +19,7 @@ if (!runtimeConfiguration.isFile()) {
 }
 runtimeConfiguration.withInputStream { runtimeProperties.load(it) }
 if (!(runtimeProperties.backend in [scriptBackend, 'none']) ||
-    !(runtimeProperties.icu in ['true', 'false'])) {
+    !(runtimeProperties.icu in ['true', 'false']) || !(runtimeProperties.tracy in ['true', 'false'])) {
     throw new GradleException("Script runtime configuration does not match ${preset}; rebuild the CMake preset")
 }
 def hasV8 = runtimeProperties.backend == 'v8'
@@ -59,6 +59,9 @@ android {
         buildConfig = true
     }
     sourceSets {
+        if (runtimeProperties.tracy == 'true') {
+            getByName(nativeConfiguration).manifest.srcFile('src/tracy/AndroidManifest.xml')
+        }
         main {
             java.srcDir new File(nativeDirectory, 'java')
             jniLibs.srcDir new File(nativeDirectory, 'jniLibs')

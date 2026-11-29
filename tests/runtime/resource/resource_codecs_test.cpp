@@ -201,7 +201,7 @@ bool baked_geometry_tests(schema::MeshDataT mesh)
             mesh.colors.assign(mesh.vertices.size(), schema::Color{0.25F, 0.5F, 0.75F, 1});
         }
         mesh.static_render = std::make_unique<MeshStaticRenderDataT>();
-        const auto width = mesh_storage::static_attribute_stride(!colored);
+        const auto width = mesh_storage::static_attribute_format(mesh).stride();
         const auto stride = width + 12;
         std::vector<std::uint8_t> bytes(mesh.vertices.size() * stride, 0x5a);
         if (!mesh_storage::bake_static_render_data(mesh, *mesh.static_render) ||
@@ -222,6 +222,50 @@ bool baked_geometry_tests(schema::MeshDataT mesh)
             return false;
         }
     }
+    // Explicit UV data remains FP32, including negative zero and values inexpressible in FP16.
+    mesh.lightmap_texcoords.clear();
+    mesh.lightmap_texcoords32.clear();
+    for (const bool optimized : {false, true})
+    {
+        mesh.optimize_storage = optimized;
+        for (const bool explicit_uv : {false, true})
+        {
+            const float x = -0.0F;
+            const float y = std::nextafter(1.0F, 2.0F);
+            mesh.lightmap_texcoords32.clear();
+            if (explicit_uv)
+            {
+                mesh.lightmap_texcoords32.assign(mesh.vertices.size(), schema::MeshFloat2{x, y});
+            }
+            const auto format = mesh_storage::static_attribute_format(mesh);
+            const auto width = format.stride();
+            std::vector<std::uint8_t> baked(mesh.vertices.size() * width);
+            if (!expect(format.zero_lightmap_uv == (optimized && !explicit_uv),
+                        "only missing optimized UV1 uses the constant format") ||
+                !mesh_storage::unpack_static_attributes(mesh, baked, width))
+            {
+                return false;
+            }
+            render_detail::GpuVertex vertex{};
+            vertex.lightmap_texcoord[0] = explicit_uv ? x : 0.0F;
+            vertex.lightmap_texcoord[1] = explicit_uv ? y : 0.0F;
+            std::array<std::uint8_t, 60> direct{};
+            mesh_storage::write_static_attribute(vertex, format, direct.data());
+            const std::array<std::uint8_t, 4> zero_unorm{0, 0, 0, 255};
+            const auto bytes = format.zero_lightmap_uv ? sizeof(zero_unorm)
+                                                      : sizeof(vertex.lightmap_texcoord);
+            const void* expected = format.zero_lightmap_uv
+                                       ? static_cast<const void*>(zero_unorm.data())
+                                       : static_cast<const void*>(vertex.lightmap_texcoord);
+            if (!expect(std::memcmp(baked.data() + width - bytes, expected, bytes) == 0 &&
+                            std::memcmp(direct.data() + width - bytes, expected, bytes) == 0,
+                        "baked and dynamic uploads preserve the UV1 vertex input"))
+            {
+                return false;
+            }
+        }
+    }
+    mesh.lightmap_texcoords32.clear();
     auto& stream = *mesh.static_render;
     const auto valid = stream.basis_corrections;
     stream.basis_corrections.pop_back();

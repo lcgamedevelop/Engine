@@ -354,6 +354,12 @@ bool RenderSystem::SceneGpuResources::prepare_lighting(
             case Stage::publish:
                 draw.cluster = &cluster;
                 draw.shadow = &frame;
+                draw.single_sun = lights.size() == 1 && directional_count == 1 && vsm == nullptr &&
+                                  local_lights.empty() && frame.local_records.empty();
+                if (draw.single_sun)
+                {
+                    draw.sun_light = {lights.front().direction_outer, lights.front().color_intensity};
+                }
                 draw.shadow_light = shadow_light;
                 draw.shadow_bias = light_settings.shadow_bias;
                 draw.inverse_shadow_size = 1.0F / config.shadow_atlas_size;
@@ -464,6 +470,13 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
     bgfx::setViewUniform(draw.id, shadow_settings, shadow_values);
     const bool virtual_shadow_view =
         mode == SceneDrawMode::opaque && !draw.reflection && bgfx::isValid(draw.vsm.atlas);
+    const bool single_sun_view = mode == SceneDrawMode::opaque && draw.single_sun && !capture &&
+                                 !draw.reflection && !bgfx::isValid(draw.vsm.atlas) &&
+                                 (!draw.rvt || !draw.rvt->available());
+    if (single_sun_view)
+    {
+        bgfx::setViewUniform(draw.id, single_sun_light, draw.sun_light.data(), 2);
+    }
     draw.cluster->bind_view(draw.id, virtual_shadow_view);
     [[maybe_unused]] std::uint32_t coverage_draws = 0;
     [[maybe_unused]] std::uint32_t solid_depth_draws = 0;
@@ -497,6 +510,13 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
             auto regular_program = pbr_opaque ? program->pbr_opaque_program : program->program;
             auto instanced_program =
                 pbr_opaque ? program->instanced_pbr_opaque_program : program->instanced_program;
+            const bool single_sun = single_sun_view && pbr_opaque &&
+                                    bgfx::isValid(program->single_sun_program);
+            if (single_sun)
+            {
+                regular_program = program->single_sun_program;
+                instanced_program = program->instanced_single_sun_program;
+            }
             if (mode == SceneDrawMode::surface)
             {
                 if (!bgfx::isValid(program->surface_program))
@@ -562,13 +582,14 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
             }
             if (!coverage_depth)
             {
-                if (draw.rvt && bgfx::isValid(program->rvt_program) && !material.frame_textures)
+                if (!single_sun && draw.rvt && bgfx::isValid(program->rvt_program) &&
+                    !material.frame_textures)
                 {
                     draw.rvt->bind(mesh.rvt_role == schema::RvtRole::reader ||
                                        mesh.rvt_role == schema::RvtRole::writer_reader,
                                    draw.world_origin);
                 }
-                else
+                else if (!single_sun)
                 {
                     render_detail::RvtPass::bind_disabled();
                 }
@@ -616,7 +637,10 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                                      ? BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_MIN_ANISOTROPIC |
                                            BGFX_SAMPLER_MAG_ANISOTROPIC
                                      : UINT32_MAX);
-                draw.cluster->bind(virtual_shadow);
+                if (!single_sun)
+                {
+                    draw.cluster->bind(virtual_shadow);
+                }
                 if (virtual_shadow)
                 {
                     bgfx::setTexture(10, draw.vsm.sampler, draw.vsm.atlas);
@@ -792,6 +816,8 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
         previous->direct_instance_batches += stats.direct_instance_batches;
         previous->direct_instances += stats.direct_instances;
         previous->direct_triangles += stats.direct_triangles;
+        previous->indirect_batches += stats.indirect_batches;
+        previous->indirect_commands += stats.indirect_commands;
     }
     return true;
 }

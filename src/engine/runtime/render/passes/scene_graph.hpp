@@ -81,6 +81,7 @@ struct SceneGraphKey
 {
     bool combined_depth, reuse_surface, ssr, ao, vsm, msaa_depth, text, extensions, capture;
     std::array<bool, 2> mirrors{};
+    bool reuse_opaque = false;
     bool operator==(const SceneGraphKey&) const = default;
 };
 
@@ -198,12 +199,15 @@ private:
     using R = SceneResource;
     const ScenePreparedInputs imported(key.mirrors);
     ScenePassDeclarations graph;
-    std::array<FrameResourceId, 7> inputs{};
+    std::array<FrameResourceId, 9> inputs{};
     auto next_input = std::copy(imported.all().begin(), imported.all().end(), inputs.begin());
     if (key.reuse_surface)
     {
         *next_input++ = R::surface_depth;
-        *next_input++ = R::material_surface;
+        if (key.ssr)
+        {
+            *next_input++ = R::material_surface;
+        }
     }
     else if (key.combined_depth)
     {
@@ -227,31 +231,39 @@ private:
     }
     if (key.ao)
     {
-        graph.add(P::ao, {R::surface_depth, R::depth_key}, {R::ao});
+        graph.add(P::ao, {R::surface_depth, R::depth_key}, {R::ao}, key.reuse_opaque);
     }
-    if (key.msaa_depth)
+    if (key.reuse_opaque)
     {
-        graph.add(P::msaa_depth, {R::mesh_streams}, {R::msaa_depth});
-    }
-    if (key.msaa_depth)
-    {
-        graph.add(P::sky, {R::light_bindings, R::msaa_depth}, {R::sky_color, R::sky_depth});
+        *next_input++ = R::opaque_color;
+        *next_input++ = R::opaque_depth;
     }
     else
     {
-        graph.add(P::sky, {R::light_bindings}, {R::sky_color, R::sky_depth});
-    }
-    if (key.ao)
-    {
-        graph.add(
-            P::opaque, {R::sky_color, R::sky_depth, R::light_bindings, R::ao, R::mesh_streams},
-            {R::opaque_color, R::opaque_specular, R::opaque_depth}, false, imported.material());
-    }
-    else
-    {
-        graph.add(P::opaque, {R::sky_color, R::sky_depth, R::light_bindings, R::mesh_streams},
-                  {R::opaque_color, R::opaque_specular, R::opaque_depth}, false,
-                  imported.material());
+        if (key.msaa_depth)
+        {
+            graph.add(P::msaa_depth, {R::mesh_streams}, {R::msaa_depth});
+        }
+        if (key.msaa_depth)
+        {
+            graph.add(P::sky, {R::light_bindings, R::msaa_depth}, {R::sky_color, R::sky_depth});
+        }
+        else
+        {
+            graph.add(P::sky, {R::light_bindings}, {R::sky_color, R::sky_depth});
+        }
+        if (key.ao)
+        {
+            graph.add(
+                P::opaque, {R::sky_color, R::sky_depth, R::light_bindings, R::ao, R::mesh_streams},
+                {R::opaque_color, R::opaque_specular, R::opaque_depth}, false, imported.material());
+        }
+        else
+        {
+            graph.add(P::opaque, {R::sky_color, R::sky_depth, R::light_bindings, R::mesh_streams},
+                      {R::opaque_color, R::opaque_specular, R::opaque_depth}, false,
+                      imported.material());
+        }
     }
     if (key.ssr)
     {

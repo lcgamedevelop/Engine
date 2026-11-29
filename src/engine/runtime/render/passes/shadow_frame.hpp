@@ -85,6 +85,7 @@ struct ShadowFrame
     std::array<float, 4> parameters{};
     std::uint16_t tile_size = 0;
     bool receiver_bounds_available = false;
+    bool directional_depth_reused = false;
     std::vector<ShadowRecord> local_records;
     std::uint32_t skipped_local_lights = 0;
 };

@@ -12,6 +12,8 @@
 
 模块文档与独立类图分别归入 `docs/runtime/`、`docs/editor/`、`docs/plugins/runtime/`、`docs/plugins/editor/`；统一入口是[类图索引](class-diagrams/index.md)，跨层关系见[完整引用关系](class-diagrams/references.md)。新增类型或移动职责时同步更新所属图及引用链接。
 
+渲染或资源模块开始性能工作前，可从[渲染与资源优化盘点](runtime/render-resource-optimization.md)按代码入口查找已生效的规则、已有实测与待验证项。
+
 ## 目录
 
 所有受版本管理的目录均使用小写；`CMakeLists.txt` 等标准文件名保持原样。

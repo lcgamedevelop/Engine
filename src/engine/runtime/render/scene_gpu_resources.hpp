@@ -118,6 +118,7 @@ struct RenderSystem::SceneGpuResources
     render_detail::TextureTable textures;
     bgfx::UniformHandle normal_transform = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle camera_position = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle single_sun_light = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle light_direction = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle light_color = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle ambient = BGFX_INVALID_HANDLE;
@@ -193,6 +194,9 @@ struct RenderSystem::SceneGpuResources
         std::vector<std::uint64_t> description;
         std::size_t stage = 0;
         bool ibl_dirty = true;
+        std::vector<std::uint64_t> opaque_candidate, opaque_previous;
+        std::optional<EnvironmentSettings> opaque_environment;
+        bool opaque_valid = false;
     };
     std::map<std::uint64_t, std::unique_ptr<PassTargets>> pass_targets;
     PassTargets* selected_targets = nullptr;

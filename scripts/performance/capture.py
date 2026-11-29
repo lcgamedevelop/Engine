@@ -48,6 +48,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--capture", type=Path, required=True, help="Official capture tool matching the client version")
     parser.add_argument("--output", type=Path, required=True, help="New directory under the selected record storage")
+    parser.add_argument("--csvexport", type=Path, help="Official CSV exporter for automatic analysis and HTML reporting")
+    parser.add_argument("--frameexport", type=Path, help="Matching frame exporter; pass together with --csvexport")
     parser.add_argument("--metadata", type=Path, required=True, help="JSON metadata for device, project, scene, revision and operation settings")
     parser.add_argument("--seconds", type=int, default=35, help="Sampling duration in seconds after connection")
     parser.add_argument("--address", default="127.0.0.1")
@@ -56,6 +58,8 @@ def main():
     parser.add_argument("--rss-interval", type=float, default=0.5)
     parser.add_argument("--connect-timeout", type=float, default=20)
     args = parser.parse_args()
+    if bool(args.csvexport) != bool(args.frameexport):
+        parser.error("--csvexport and --frameexport must be passed together")
     if sys.platform not in ("darwin", "linux"):
         parser.error("This wrapper uses macOS/Linux PTYs; on other hosts use official capture directly, then run the analysis script")
     if (args.seconds < 1 or not math.isfinite(args.connect_timeout) or
@@ -178,10 +182,37 @@ def main():
                 report["success"] = False
                 print(f"Cannot save the sampling report: {error}. Preserve the output directory and inspect logs and file permissions.",
                       file=sys.stderr)
-    if report["success"]:
-        print(json.dumps({"event": "complete", "report": str(report_path)},
-                         ensure_ascii=False), flush=True)
-    return 0 if report["success"] else 1
+    if not report["success"]:
+        return 1
+    complete = {"event": "complete", "report": str(report_path)}
+    if args.csvexport:
+        analysis = output / "analysis"
+        page = output / "report.html"
+        status = {"status": "running", "log": "analysis.log"}
+        report["analysis"] = status
+        try:
+            write_report(report_path, report)
+            command = [sys.executable, str(Path(__file__).with_name("summarize_trace.py")),
+                       "--trace", str(trace), "--csvexport", str(args.csvexport),
+                       "--frameexport", str(args.frameexport), "--output-dir", str(analysis)]
+            with (output / status["log"]).open("x", encoding="utf-8") as log:
+                subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True)
+            (analysis / "report.html").replace(page)
+            status.update(status="complete", summary="analysis/summary.json", html=page.name)
+            complete.update(summary=str(analysis / "summary.json"), html=str(page))
+        except (OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+            status.update(status="failed", error=str(error) or "Analysis interrupted")
+            print(f"Captured {trace}. Offline analysis failed: {status['error']}. "
+                  f"See {output / status['log']}.", file=sys.stderr)
+        try:
+            write_report(report_path, report)
+        except OSError as error:
+            print(f"Cannot save the offline analysis status: {error}", file=sys.stderr)
+            return 1
+        if status["status"] != "complete":
+            return 1
+    print(json.dumps(complete, ensure_ascii=False), flush=True)
+    return 0
 
 
 if __name__ == "__main__":
