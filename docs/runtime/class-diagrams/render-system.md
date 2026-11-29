@@ -40,6 +40,8 @@ classDiagram
 
 插件的原生纹理接入由 `engine::render::upload_texture(ResourceLoader& loader, ResourceHandle resource, bgfx::TextureHandle& output) -> bool` 提供，声明于 `runtime/render/texture_upload.hpp`。该普通函数在 bgfx API 线程同步准备并上传已加载资源，不加载文件；输出须为空，失败保持为空，成功转交 GPU 纹理所有权，由调用方在 bgfx 关闭前销毁。CPU 资源仅在调用期间保活；插件按需独立持有获取。PreparedTexture/GpuTexture 的转码缓冲、采样标志和生命周期实现继续私有，不向插件公开。bgfx 句柄仅用于原生渲染扩展，不进入场景或脚本接口。
 
+原生纹理按同一纹理的 mip、面或数组层顺序准备。连续小层在剩余暂存预算内合并到一次后台任务和一块缓冲，每批累计至多 64 KiB、64 个子资源。大层沿现有单项范围分段，Basis 保留逐级转码。GPU 仍按每个目标 mip 和层单独上传并计入当步工作量，上传可跨帧续接，最后一段完成后释放整批暂存。
+
 无场景 YUV 影片呈现及世界借用绑定见[影片播放器](movie-player.md#帧视图与呈现)。现已支持帧呈现与绑定；启动交接契约见[影片启动](movie-startup.md)。
 
 [类图索引](../../class-diagrams/index.md) · [引擎与系统](engine-system.md) · [完整引用关系](../../class-diagrams/references.md)
@@ -88,7 +90,12 @@ classDiagram
     class PreparedTexture {
         <<private struct>>
         +describe(ResourceLoader#42; loader, ResourceHandle source, const bgfx_Caps& caps, size_t max_bytes) bool
-        +prepare() bool
+        +batch_size(size_t available) size_t
+        +prepare(size_t total_bytes) bool
+    }
+    class TextureRegion {
+        <<private struct>>
+        +advance() void
         +size_t bytes
         +uint32_t mip
         +uint32_t face
@@ -191,6 +198,7 @@ classDiagram
     PassTargets *-- HdrPostProcessPass
     SceneGpuResources ..> Scene : 准备IBL期间借用
     GpuTexture o-- Resource : 共享CPU资源
+    TextureRegion <|-- PreparedTexture
     PreparedTexture o-- Resource : 独立准备时持有不可变源
     GpuTexture ..> PreparedTexture : 主线程上传已完成字节
     GpuProgram *-- GpuUniform

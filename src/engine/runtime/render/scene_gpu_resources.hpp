@@ -76,6 +76,7 @@ struct TexturePrepareWork
     std::future<bool> completion;
     std::uint64_t generation = 0;
     std::uint64_t reserved_bytes = 0;
+    std::size_t batch_offset = 0;
     std::size_t uploaded = 0;
     std::uint32_t mip = 0;
     std::uint32_t face = 0;

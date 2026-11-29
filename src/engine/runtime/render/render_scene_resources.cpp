@@ -838,8 +838,10 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                 {
                     return fail("Incremental Basis preparation requires a render task domain");
                 }
-                state.upload_total[item->first] += work.part.bytes;
-                work.reserved_bytes = work.part.bytes;
+                const auto available = config_.texture_staging_bytes - state.staging_bytes;
+                work.reserved_bytes = work.part.batch_size(
+                    std::min<std::uint64_t>(available, maximum));
+                state.upload_total[item->first] += work.reserved_bytes;
                 state.staging_bytes += work.reserved_bytes;
                 ++state.active_jobs;
                 ++items;
@@ -851,7 +853,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                                                      {
                                                          ENGINE_PROFILE_FUNCTION_PROBE();
                                                          const auto owned = weak.lock();
-                                                         return owned && owned->part.prepare();
+                                                         return owned && owned->part.prepare(owned->reserved_bytes);
                                                      });
                     if (!work.completion.valid())
                     {
@@ -860,7 +862,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                 }
                 else
                 {
-                    work.prepared = work.part.prepare();
+                    work.prepared = work.part.prepare(work.reserved_bytes);
                     if (!work.prepared)
                     {
                         return fail("Texture preparation failed");
@@ -909,7 +911,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
             part.face = work.part.face;
             part.byte_offset = work.part.byte_offset + work.uploaded;
             part.bytes = bytes;
-            part.view = work.part.view.subspan(work.uploaded, bytes);
+            part.view = work.part.view.subspan(work.batch_offset + work.uploaded, bytes);
             if (!texture->second.upload(part))
             {
                 return fail("Cannot upload prepared texture range");
@@ -924,21 +926,22 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                 continue;
             }
             ++state.decoded_blocks[item->first];
-            work.byte_offset += work.part.bytes;
-            if (render_detail::texture_region_bytes(work.part, work.byte_offset, SIZE_MAX) == 0)
+            work.uploaded = 0;
+            work.batch_offset += work.part.bytes;
+            work.part.advance();
+            if (work.batch_offset < work.reserved_bytes)
             {
-                work.byte_offset = 0;
-                if (++work.face == (work.part.data->cube_map ? 6U : work.part.data->array_layers))
-                {
-                    work.face = 0;
-                    ++work.mip;
-                }
+                // Each mip/face still consumes one upload item and observes the step budget.
+                continue;
             }
+            work.mip = work.part.mip;
+            work.face = work.part.face;
+            work.byte_offset = work.part.byte_offset;
             const bool complete = work.mip == work.part.data->mip_count;
             state.staging_bytes -= work.reserved_bytes;
             --state.active_jobs;
             work.reserved_bytes = 0;
-            work.uploaded = 0;
+            work.batch_offset = 0;
             work.prepared = false;
             work.part = {};
             if (complete)

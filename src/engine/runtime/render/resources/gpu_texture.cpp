@@ -111,7 +111,7 @@ basist::transcoder_texture_format transcode_format(bgfx::TextureFormat::Enum for
 }
 } // namespace
 
-std::size_t texture_region_bytes(const PreparedTexture& part, std::uint64_t offset,
+std::size_t texture_region_bytes(const TextureRegion& part, std::uint64_t offset,
                                  std::size_t maximum) noexcept
 {
     ENGINE_PROFILE_FUNCTION();
@@ -136,6 +136,23 @@ std::size_t texture_region_bytes(const PreparedTexture& part, std::uint64_t offs
         return std::min(available, row - column) / unit * unit;
     }
     return available / row * row;
+}
+
+void TextureRegion::advance() noexcept
+{
+    byte_offset += bytes;
+    bytes = texture_region_bytes(*this, byte_offset, SIZE_MAX);
+    if (bytes != 0)
+    {
+        return;
+    }
+    byte_offset = 0;
+    if (++face == (data->cube_map ? 6U : data->array_layers))
+    {
+        face = 0;
+        ++mip;
+    }
+    bytes = texture_region_bytes(*this, 0, SIZE_MAX);
 }
 
 bool PreparedTexture::describe(ResourceLoader* loader, ResourceHandle source,
@@ -251,34 +268,67 @@ bool PreparedTexture::describe(ResourceLoader* loader, ResourceHandle source,
     return true;
 }
 
-bool PreparedTexture::prepare()
+std::size_t PreparedTexture::batch_size(std::size_t available) const noexcept
+{
+    constexpr std::size_t max_batch_bytes = 64 * 1024;
+    const auto limit = std::min(available, max_batch_bytes);
+    if (data->encoding != schema::TextureEncoding::native || byte_offset != 0 || bytes >= limit ||
+        bytes != texture_region_bytes(*this, 0, SIZE_MAX))
+    {
+        return bytes;
+    }
+    std::size_t total = bytes;
+    TextureRegion next = *this;
+    next.advance();
+    // Also bound descriptor visits for deep arrays of one-block levels.
+    constexpr unsigned max_subresources = 64;
+    for (unsigned count = 1; count < max_subresources && next.bytes && next.bytes <= limit - total;
+         ++count)
+    {
+        total += next.bytes;
+        next.advance();
+    }
+    return total;
+}
+
+bool PreparedTexture::prepare(std::size_t total_bytes)
 {
     ENGINE_PROFILE_ZONE("Render.texturePrepare");
     auto& data_bytes = pixels.bytes;
     data_bytes.clear();
     view = {};
-    if (!data || bytes == 0)
+    if (!data || bytes == 0 || total_bytes < bytes)
     {
         return false;
     }
-    pixels.resize(bytes);
+    pixels.resize(total_bytes);
     if (data->encoding == schema::TextureEncoding::native)
     {
-        const auto found = std::find_if(data->subresources.begin(), data->subresources.end(),
-                                        [this](const auto& part)
-                                        {
-                                            ENGINE_PROFILE_FUNCTION_PROBE();
-                                            return part.mip() == mip && part.face() == face;
-                                        });
-        if (found == data->subresources.end() || byte_offset > found->size() ||
-            bytes > found->size() - byte_offset ||
-            !texture_storage::read_native(*data, found->offset() + byte_offset, data_bytes))
+        TextureRegion range = *this;
+        std::span<std::uint8_t> remaining(data_bytes);
+        while (!remaining.empty())
         {
-            data_bytes.clear();
-            return false;
+            const auto found = std::ranges::find_if(data->subresources, [&](const auto& subresource)
+            {
+                return subresource.mip() == range.mip && subresource.face() == range.face;
+            });
+            if (range.bytes == 0 || range.bytes > remaining.size() ||
+                found == data->subresources.end() || range.byte_offset > found->size() ||
+                range.bytes > found->size() - range.byte_offset ||
+                !texture_storage::read_native(*data, found->offset() + range.byte_offset,
+                                              remaining.first(range.bytes)))
+            {
+                data_bytes.clear();
+                return false;
+            }
+            remaining = remaining.subspan(range.bytes);
+            if (!remaining.empty())
+            {
+                range.advance();
+            }
         }
     }
-    else if (data->encoding == schema::TextureEncoding::basis)
+    else if (data->encoding == schema::TextureEncoding::basis && total_bytes == bytes)
     {
         TextureResourceCodec::initialize_transcoder();
         basist::basisu_transcoder decoder;
@@ -446,7 +496,7 @@ bool upload_texture(ResourceLoader& loader, ResourceHandle resource, bgfx::Textu
             prepared.face = face;
             if (!prepared.describe(&loader, resource, *caps,
                                    std::numeric_limits<std::size_t>::max()) ||
-                !prepared.prepare() ||
+                !prepared.prepare(prepared.bytes) ||
                 (!bgfx::isValid(candidate.handle) && !candidate.create(prepared)) ||
                 !candidate.upload(prepared))
             {

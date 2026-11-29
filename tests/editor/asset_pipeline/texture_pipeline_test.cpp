@@ -440,6 +440,43 @@ bool native_array_layers(editor::AssetPipelineSystem& pipeline, const Fixture& f
         }
         ++layer;
     }
+    // The packed array stores each layer contiguously. GPU uploads iterate layers within each mip.
+    render_detail::PreparedTexture batch;
+    batch.data = &array;
+    batch.format = bgfx::TextureFormat::ETC2A;
+    batch.bytes = render_detail::texture_region_bytes(batch, 0, SIZE_MAX);
+    if (!expect(batch.batch_size(31) == 16 && batch.batch_size(32) == 32 &&
+                    batch.batch_size(65536) == 96 && batch.prepare(96),
+                "native mip batches respect byte budgets and include all array layers"))
+    {
+        return false;
+    }
+    auto remaining = batch.view;
+    render_detail::TextureRegion region = batch;
+    for (unsigned mip = 0; mip < array.mip_count; ++mip)
+    {
+        for (unsigned face = 0; face < array.array_layers; ++face)
+        {
+            const auto source = std::ranges::find_if(array.subresources, [&](const auto& part)
+            { return part.mip() == mip && part.face() == face; });
+            if (!expect(source != array.subresources.end() && region.mip == mip &&
+                            region.face == face && region.byte_offset == 0 &&
+                            region.bytes == source->size() && remaining.size() >= region.bytes &&
+                            std::memcmp(remaining.data(), array.data.data() + source->offset(),
+                                        region.bytes) == 0,
+                        "batched native array bytes retain the original mip and layer"))
+            {
+                return false;
+            }
+            remaining = remaining.subspan(region.bytes);
+            region.advance();
+        }
+    }
+    if (!expect(remaining.empty() && region.bytes == 0 && region.mip == array.mip_count,
+                "batch cursor ends after the final subresource"))
+    {
+        return false;
+    }
     const auto* atlas_entry = entry(pipeline, "icons.atlas");
     if (!atlas_entry)
     {
@@ -926,7 +963,7 @@ bool additional_source_tests()
         {
             prepared.mip = mip;
             if (!expect(prepared.describe(&services.loader, source.handle(), caps, 128) &&
-                            prepared.prepare() && prepared.format == bgfx::TextureFormat::RGBA16F &&
+                            prepared.prepare(prepared.bytes) && prepared.format == bgfx::TextureFormat::RGBA16F &&
                             prepared.bytes == (128U >> (mip * 2)) &&
                             (prepared.flags & BGFX_TEXTURE_SRGB) == 0,
                         "prepare one bounded HDR mip at a time"))
