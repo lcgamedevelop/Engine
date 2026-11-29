@@ -561,7 +561,7 @@ FrameStatus step_runtime_app(RuntimeAppState& state, double delta_time)
         }
         if (preparing_gameplay && !intro_load && !gameplay_ready)
         {
-            const auto ready = engine.step_gameplay(0.002);
+            const auto ready = engine.step_gameplay(settings.parallel.rendering.prepare_seconds_per_step);
             if (ready == engine::RuntimeStartupStatus::failed)
             {
                 engine::LogSystem::write(engine::LogLevel::error, "Gameplay preparation failed");

@@ -352,7 +352,11 @@ RuntimeStartupStatus RuntimeHost::step_gameplay(double max_seconds)
         }
         return startup_status_;
     }
-    const auto result = gameplay_->step_prepare(parallel_.resources.completion_budget, max_seconds);
+    const auto& rendering = parallel_.rendering;
+    const SceneWorkBudget scene_budget{rendering.prepare_items_per_step,
+                                       std::min(rendering.prepare_seconds_per_step, max_seconds),
+                                       rendering.upload_bytes_per_step};
+    const auto result = gameplay_->step_prepare(parallel_.resources.completion_budget, scene_budget);
     if (result == GameplayPrepareStatus::ready)
     {
         startup_status_ = RuntimeStartupStatus::ready;
@@ -433,6 +437,7 @@ FrameStatus RuntimeHost::tick(double delta_time)
 FrameStatus RuntimeHost::tick_runtime(double delta_time)
 {
     ENGINE_PROFILE_ZONE("Host.runtime_tick");
+    const auto tick_started = std::chrono::steady_clock::now();
     const FrameStatus events = poll_events(delta_time);
     if (events != FrameStatus::running)
     {
@@ -494,7 +499,33 @@ FrameStatus RuntimeHost::tick_runtime(double delta_time)
         ENGINE_PROFILE_ZONE("Host.preparePublishedScene");
         if (!showing_movie && window_->can_render())
         {
-            (void)renderer_->prepare_scope({}, {});
+            if (startup_status_ == RuntimeStartupStatus::preparing && world_ && world_->scene())
+            {
+                const auto& rendering = parallel_.rendering;
+                SceneWorkBudget budget{rendering.prepare_items_per_step,
+                                       rendering.prepare_seconds_per_step,
+                                       rendering.upload_bytes_per_step};
+                auto state = renderer_->prepare_scope({}, budget);
+                // Use a bounded part of the initial frame for outstanding uploads before drawing.
+                // A low frame-rate target must still service window and lifecycle events promptly.
+                const auto rate = engine_.target_frame_rate();
+                const double window = rate > 0 ? 1.0 / std::max(rate, 60) : 0.0;
+                for (unsigned pass = 1; pass < 8 && state == SceneWorkState::working; ++pass)
+                {
+                    const double remaining = window - std::chrono::duration<double>(
+                        std::chrono::steady_clock::now() - tick_started).count();
+                    if (remaining <= 0.0)
+                    {
+                        break;
+                    }
+                    budget.seconds = std::min(remaining, rendering.prepare_seconds_per_step);
+                    state = renderer_->prepare_scope({}, budget);
+                }
+            }
+            else
+            {
+                (void)renderer_->prepare_scope({}, {});
+            }
         }
     }
     const auto rendered =

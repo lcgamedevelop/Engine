@@ -533,7 +533,7 @@ bool EditorSystem::on_tick(double)
     {
         if (state_->transition == "starting")
         {
-            const auto status = state_->gameplay.step_prepare(16, 0.002);
+            const auto status = state_->gameplay.step_prepare(16, {16, 0.002});
             if (status != GameplayPrepareStatus::preparing)
             {
                 state_->last_success =

@@ -616,19 +616,21 @@ bool GameplaySession::begin_prepare(const ResourceCatalog& catalog, const MountL
 }
 
 GameplayPrepareStatus GameplaySession::step_prepare(std::uint32_t resource_budget,
-                                                    double max_seconds)
+                                                    const SceneWorkBudget& scene_budget)
 {
     ENGINE_PROFILE_FUNCTION();
     using Phase = State::PreparePhase;
     auto* resources = &resources_;
-    if (!state_ || !resources || resource_budget == 0 || !std::isfinite(max_seconds) ||
-        max_seconds <= 0 || state_->prepare_phase == Phase::idle ||
-        state_->prepare_phase == Phase::failed || state_->prepare_phase == Phase::active)
+    const auto max_seconds = scene_budget.seconds;
+    if (!state_ || !resources || resource_budget == 0 || scene_budget.items == 0 ||
+        scene_budget.upload_bytes == 0 || !std::isfinite(max_seconds) || max_seconds <= 0 ||
+        state_->prepare_phase == Phase::idle || state_->prepare_phase == Phase::failed)
     {
-        return state_ && state_->prepare_phase == Phase::active && resource_budget > 0 &&
-                       std::isfinite(max_seconds) && max_seconds > 0
-                   ? GameplayPrepareStatus::active
-                   : GameplayPrepareStatus::failed;
+        return GameplayPrepareStatus::failed;
+    }
+    if (state_->prepare_phase == Phase::active)
+    {
+        return GameplayPrepareStatus::active;
     }
     if (state_->prepare_phase == Phase::ready)
     {
@@ -767,7 +769,7 @@ GameplayPrepareStatus GameplaySession::step_prepare(std::uint32_t resource_budge
     {
         if (state_->startup_load.request)
         {
-            step_scene_loads({resource_budget, max_seconds});
+            step_scene_loads(scene_budget);
             SceneLoadSnapshot snapshot;
             if (!scene_load_status(state_->startup_load, snapshot) ||
                 snapshot.state == SceneLoadState::failed ||
@@ -819,15 +821,14 @@ GameplayPrepareStatus GameplaySession::step_prepare(std::uint32_t resource_budge
     {
         const auto scope =
             world_.scene() ? SceneScopeId{world_.epoch(), world_.scene()->id()} : SceneScopeId{};
-        const SceneWorkBudget budget{resource_budget, max_seconds};
         const auto prepare = [&](auto* system)
         {
             ENGINE_PROFILE_FUNCTION_PROBE();
             return !system || !world_.scene() ? SceneWorkState::not_required
-                                              : system->prepare_scope(scope, budget);
+                                              : system->prepare_scope(scope, scene_budget);
         };
         for (const auto result : {prepare(physics_), prepare(animation_), prepare(ui_),
-                                  renderer_.prepare_scope({}, budget)})
+                                  renderer_.prepare_scope({}, scene_budget)})
         {
             if (result == SceneWorkState::failed)
             {
@@ -973,7 +974,7 @@ bool GameplaySession::tick(const SceneWorkBudget& scene_budget)
     }
     if (state_->gameplay_requested && state_->prepare_phase == State::PreparePhase::gpu)
     {
-        const auto status = step_prepare(1, 0.002);
+        const auto status = step_prepare(1, {1, 0.002});
         if (status == GameplayPrepareStatus::ready && !activate_prepared())
         {
             stop(GameplayStopCause::failure, "Cannot activate reloaded gameplay");

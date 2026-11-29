@@ -22,7 +22,7 @@ classDiagram
         +set_resources(const AssetCatalogDataT& data, const MountList& mounts, string_view entry) bool
         +start(string_view entry) bool
         +begin_prepare(const ResourceCatalog& catalog, const MountList& mounts, string_view revision, string_view entry, string_view scene, uint64_t& output_id) bool
-        +step_prepare(uint32_t resource_budget, double max_seconds) GameplayPrepareStatus
+        +step_prepare(uint32_t resource_budget, const SceneWorkBudget& scene_budget) GameplayPrepareStatus
         +activate_prepared() bool
         +prepare_status(uint64_t id, GameplayPrepareSnapshot& output) bool
         +release_prepare(uint64_t id) bool
@@ -112,6 +112,7 @@ classDiagram
 沿用会话已有的启动准备操作，只增加结果身份与有界终态记录，不新增启动 System、Manager 或第二套准备算法。普通运行构建提供相同查询，MCP 只做转换。
 
 - `begin_prepare` 成功输出非零 id，拒绝时输出 0 且不覆盖已有结果。id 在进程内单调不复用，查询还须属于本会话；跨进程工具同时核验宿主 session。正在运行或已有在途准备时拒绝新请求，由调用方显式停止后重新发起。
+- 调用方分别传入资源完成数量和场景工作预算。场景恢复、领域准备和 GPU 上传使用后者的工作项、时间与上传字节上限。
 - `step_prepare` 只推进当前受理的准备；`prepare_status` 为 const、nodiscard 的纯查询，失败清空输出，不派发任务或执行 step。`activate_prepared` 成功后将该启动记录转为 active，后续主动停止不改写这个历史成功结果。
 - preparing 表示启动准备进行中；ready 表示可以接受玩法激活；active 表示本次玩法激活成功；failed/cancelled 为失败/取消终态。ready 不是整个操作的成功终态。scene_load_id 在显式初始场景请求建立后填入，否则为空；run_id 在实际 Run 建立后填入，无脚本启动或尚未建立时为 0。
 - 启动 active 只证明本次玩法入口已经激活，不证明脚本未来动态加载的任意关卡已经就绪。测试指定场景时还须核验对应 SceneLoadSnapshot 和范围帧。宿主世界树尚未完成装配时不存在会话启动记录，该阶段由 RuntimeHostStatus 报告。
