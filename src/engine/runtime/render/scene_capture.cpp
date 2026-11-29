@@ -1,4 +1,5 @@
 #include "runtime/performance/function_profile.hpp"
+#include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/performance/profiling.hpp"
 #include "runtime/render/render_constants.hpp"
 #include "runtime/render/render_math.hpp"
@@ -857,7 +858,7 @@ bool RenderSystem::SceneGpuResources::prepare_capture(const SceneCaptureRequest&
             std::vector<render_detail::GpuVertex> vertices;
             geometry = std::make_unique<render_detail::GpuGeometry>();
             if (!MeshUtils::build_tangents(data, tangents) ||
-                !render_detail::GpuGeometry::pack_vertices(data, data.vertices, tangents, vertices,
+                !mesh_storage::pack_render_vertices(data, data.vertices, tangents, vertices,
                                                            geometry->minimum, geometry->maximum) ||
                 vertices.size() > UINT32_MAX / sizeof(render_detail::GpuVertex) ||
                 indices.size() > UINT32_MAX / sizeof(std::uint32_t))

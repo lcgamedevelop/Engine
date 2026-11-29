@@ -1,4 +1,5 @@
 #include "runtime/render/resources/gpu_mesh.hpp"
+#include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/performance/profiling.hpp"
 
 #include "runtime/render/passes/skinning_pass.hpp"
@@ -119,7 +120,7 @@ bool GpuMesh::update_deformation(const MeshRendererRuntime& runtime, SkinningPas
         const auto* data = runtime.mesh_resource_.data<MeshResource>();
         std::vector<GpuVertex> packed;
         if (data == nullptr ||
-            !GpuGeometry::pack_vertices(*data, positions, runtime.deformed_tangents_, packed,
+            !mesh_storage::pack_render_vertices(*data, positions, runtime.deformed_tangents_, packed,
                                         minimum, maximum))
         {
             return false;

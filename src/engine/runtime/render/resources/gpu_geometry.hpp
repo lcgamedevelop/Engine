@@ -28,6 +28,7 @@ namespace engine::render_detail
 {
 
 // 不可变源几何由绘制实例共享；资源强引用区分相同 GUID 的不同发布版本。
+struct StaticVertexSource;
 struct GpuGeometry
 {
     struct StaticVertexPage
@@ -43,7 +44,7 @@ struct GpuGeometry
 
         [[nodiscard]] bool create(GpuMemoryTracker* tracker, SceneScopeId scope,
                                   std::uint64_t scene);
-        [[nodiscard]] bool store(std::span<const GpuVertex> vertices, std::uint32_t& first);
+        [[nodiscard]] bool store(const StaticVertexSource& vertices, std::uint32_t& first);
         void release_range(std::uint32_t first, std::uint32_t count) noexcept;
         [[nodiscard]] std::uint64_t byte_size() const noexcept;
 
@@ -116,10 +117,6 @@ struct GpuGeometry
     void release() noexcept;
     [[nodiscard]] static bgfx::VertexLayout vertex_layout();
     [[nodiscard]] static bgfx::VertexLayout vector_layout();
-    [[nodiscard]] static bool
-    pack_vertices(const schema::MeshDataT& data, std::span<const schema::MeshVertex> positions,
-                  std::span<const schema::Vec4> tangents, std::vector<GpuVertex>& packed,
-                  std::array<float, 3>& minimum, std::array<float, 3>& maximum);
 
     ResourceReference resource;
     bgfx::VertexBufferHandle vertices = BGFX_INVALID_HANDLE;
@@ -129,7 +126,7 @@ struct GpuGeometry
     std::array<float, 3> maximum{};
 
 private:
-    [[nodiscard]] bool store_vertices(VertexPages& pages, std::span<const GpuVertex> packed,
+    [[nodiscard]] bool store_vertices(VertexPages& pages, const StaticVertexSource& source,
                                       bool white, GpuMemoryTracker* tracker, SceneScopeId scope,
                                       std::uint64_t scene);
     [[no_unique_address]] GpuMemoryAllocation memory_;
