@@ -8,6 +8,7 @@
 #include "runtime/resource/codecs/texture_chunks.hpp"
 #include "runtime/resource/codecs/texture_resource_codec.hpp"
 #include "runtime/resource/mesh_storage.hpp"
+#include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/resource/resource_codec.hpp"
 #include "runtime/resource/resource_system.hpp"
 #include "runtime/schema/movie_generated.h"
@@ -16,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -187,6 +189,59 @@ bool compact_mesh_tests()
     return true;
 }
 
+bool baked_geometry_tests(schema::MeshDataT mesh)
+{
+    using schema::MeshStaticRenderDataT;
+    for (const bool colored : {false, true})
+    {
+        mesh.colors.clear();
+        if (colored)
+        {
+            mesh.colors.assign(mesh.vertices.size(), schema::Color{0.25F, 0.5F, 0.75F, 1});
+        }
+        mesh.static_render = std::make_unique<MeshStaticRenderDataT>();
+        if (!mesh_storage::bake_static_render_data(mesh, *mesh.static_render) ||
+            !MeshResourceCodec::validate(mesh) || mesh.static_render->attributes.size() !=
+                mesh.vertices.size() * (colored ? 60 : 48))
+        {
+            return false;
+        }
+        const auto& bytes = mesh.static_render->attributes;
+        const std::array<float, 4> color{0.25F, 0.5F, 0.75F, 1};
+        const std::array<std::uint8_t, 4> white{255, 255, 255, 255};
+        if (!expect(colored ? std::memcmp(bytes.data() + 36, color.data(), sizeof(color)) == 0
+                            : std::memcmp(bytes.data() + 36, white.data(), sizeof(white)) == 0,
+                    "static white and floating vertex color use their GPU byte layouts"))
+        {
+            return false;
+        }
+    }
+    auto& stream = *mesh.static_render;
+    stream.attributes.pop_back();
+    if (!expect(!MeshResourceCodec::validate(mesh), "a truncated static attribute stream is rejected"))
+    {
+        return false;
+    }
+    stream.attributes.push_back(0);
+    const auto first_word = std::array<std::uint8_t, 4>{stream.attributes[0], stream.attributes[1],
+                                                       stream.attributes[2], stream.attributes[3]};
+    const std::uint32_t inf = flatbuffers::EndianScalar(std::uint32_t{0x7f800000});
+    std::memcpy(stream.attributes.data(), &inf, sizeof(inf));
+    if (!expect(!MeshResourceCodec::validate(mesh), "infinite baked attributes are rejected"))
+    {
+        return false;
+    }
+    std::memcpy(stream.attributes.data(), first_word.data(), first_word.size());
+    const auto bounds = *stream.minimum;
+    stream.minimum = std::make_unique<schema::Vec3>(std::numeric_limits<double>::quiet_NaN(), 0, 0);
+    if (!expect(!MeshResourceCodec::validate(mesh), "nonfinite static bounds are rejected"))
+    {
+        return false;
+    }
+    stream.minimum = std::make_unique<schema::Vec3>(stream.maximum->x() + 1, bounds.y(), bounds.z());
+    return expect(!MeshResourceCodec::validate(mesh), "inverted static bounds are rejected");
+}
+
 bool codec_tests()
 {
     ResourceSystem resources;
@@ -208,6 +263,10 @@ bool codec_tests()
     }
     schema::MeshDataT mesh(*builtin_mesh);
     mesh.path = "cube.mesh";
+    if (!baked_geometry_tests(mesh))
+    {
+        return false;
+    }
     schema::MeshDataT mesh_storage;
     mesh_storage.texcoords.reserve(13);
     mesh_storage.meshlets = std::make_unique<schema::MeshletDataT>();

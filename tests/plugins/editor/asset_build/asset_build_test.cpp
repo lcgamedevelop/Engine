@@ -4,6 +4,7 @@
 #include "runtime/engine_config.hpp"
 #include "runtime/resource/builtin_resources.hpp"
 #include "runtime/resource/codecs/mesh_resource_codec.hpp"
+#include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/resource/resource_system.hpp"
 #include "runtime/schema/shader_generated.h"
 #include "runtime/task/task_system.hpp"
@@ -206,6 +207,74 @@ bool check_mesh_storage(const engine::ResourceCatalog& catalog, const std::files
     }
     packed.resize(packed.size() - 2);
     return !codec.decode(*entry, packed, invalid, error) && !invalid;
+}
+
+bool test_baked_mesh_delivery(engine::plugins::asset_build::AssetBuildSystem& builder,
+                              const Fixture& fixture)
+{
+    using namespace engine;
+    constexpr auto guid = "6b7b2290-b0a9-4652-812a-67e526381a12";
+    const auto settings = fixture.root / "settings/editor-resource-build.toml";
+    const std::string item = "[[common.items]]\nname = \"draw\"\nstorage = \"package\"\n"
+                             "storage_overrides = { android = \"files\" }\nroots = [\"draw.mesh\"]\n";
+    const std::string common = "[common]\noutput = \"cache/build/draw\"\n";
+    if (!write(fixture.root / "assets/draw.mesh",
+               "vertices = [[0,0,0,0,0,1],[1,0,0,0,0,1],[0,1,0,0,0,1]]\nindices = [0,1,2]\n") ||
+        !write(fixture.root / "assets/draw.mesh.meta", meta(guid, "mesh")) ||
+        !write(settings, common + "mesh_render_data = \"source\"\n"
+                                  "mesh_render_data_overrides = { android = \"baked\" }\n" +
+                             item))
+    {
+        return false;
+    }
+    schema::MeshDataT source;
+    const auto check = [&](std::string_view target, bool baked, bool zstd)
+    {
+        const auto output = fixture.root / "cache/build/draw";
+        ResourceCatalog catalog;
+        if (!build(builder, fixture, {"draw"}, target) || !ResourceSystem::read_catalog(output, catalog))
+        {
+            return false;
+        }
+        const auto* entry = catalog.find(guid);
+        ByteBuffer payload;
+        if (!entry || entry->location->path.starts_with("gen/") != (target == "android") ||
+            !ResourceSystem::read_resource(catalog, {{"content", output}}, guid, payload) ||
+            payload.size() < 4 || (payload[0] == std::byte{0x28} && payload[1] == std::byte{0xb5} &&
+                                   payload[2] == std::byte{0x2f} && payload[3] == std::byte{0xfd}) != zstd)
+        {
+            return false;
+        }
+        MeshResourceCodec codec;
+        std::unique_ptr<Resource> owner;
+        std::string error;
+        if (!codec.decode(*entry, payload, owner, error) || !codec.validate_data(*owner, error))
+        {
+            return false;
+        }
+        auto mesh = *resource_detail::data<MeshResource>(owner.get());
+        if (!baked)
+        {
+            source = mesh;
+            return !mesh.static_render;
+        }
+        schema::MeshStaticRenderDataT expected;
+        if (!mesh.static_render || !mesh_storage::bake_static_render_data(source, expected) ||
+            *mesh.static_render != expected)
+        {
+            return false;
+        }
+        mesh.static_render.reset();
+        return mesh == source;
+    };
+    return expect(check("macos", false, false) && check("android", true, false),
+                  "bake only the selected platform and keep original mesh streams") &&
+           expect(write(settings, common + "mesh_render_data = \"baked\"\nmesh_storage = \"zstd\"\n" +
+                                      item) && check("macos", true, true),
+                  "packed Zstd mesh restores the exact baked attributes and topology") &&
+           expect(write(settings, common + "mesh_render_data_overrides = { android = \"invalid\" }\n" +
+                                      item) && !builder.build(fixture.root),
+                  "invalid render data override fails even on another platform");
 }
 
 bool tests()
@@ -495,7 +564,7 @@ bool tests()
     builder.shutdown();
     builder.shutdown();
     pipeline.shutdown();
-    return true;
+    return test_baked_mesh_delivery(builder, fixture);
 }
 
 bool web_tests()
