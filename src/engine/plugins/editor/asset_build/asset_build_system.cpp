@@ -51,6 +51,7 @@ struct BuildManifest
     bool all_resources = false;
     bool compress_textures = false;
     bool compress_meshes = false;
+    bool bake_static_meshes = false;
     std::string startup_movie;
     std::filesystem::path output;
     std::vector<BuildItem> items;
@@ -311,31 +312,36 @@ bool read_manifest(const std::filesystem::path& root, const std::filesystem::pat
     {
         (void)value;
         if (key != "output" && key != "items" && key != "texture_storage" &&
-            key != "mesh_storage" && key != "mesh_storage_overrides")
+            key != "mesh_storage" && key != "mesh_storage_overrides" &&
+            key != "mesh_render_data" && key != "mesh_render_data_overrides")
         {
             error = "unknown resource build setting: " + std::string(key.str());
             return false;
         }
     }
-    const auto storage_option = [&](std::string_view name, bool& enabled)
+    const auto storage_option = [&](std::string_view name, std::string_view original,
+                                    std::string_view selected, bool& enabled)
     {
         if (!common.contains(name))
         {
             return true;
         }
         const auto mode = common[name].value<std::string>();
-        if (!mode || (*mode != "native" && *mode != "zstd"))
+        if (!mode || (*mode != original && *mode != selected))
         {
-            error = std::string(name) + " must be native or zstd";
+            error = std::string(name) + " must be " + std::string(original) + " or " + std::string(selected);
             return false;
         }
-        enabled = *mode == "zstd";
+        enabled = *mode == selected;
         return true;
     };
-    if (!storage_option("texture_storage", output.compress_textures) ||
-        !storage_option("mesh_storage", output.compress_meshes) ||
+    if (!storage_option("texture_storage", "native", "zstd", output.compress_textures) ||
+        !storage_option("mesh_storage", "native", "zstd", output.compress_meshes) ||
+        !storage_option("mesh_render_data", "source", "baked", output.bake_static_meshes) ||
         !apply_storage_overrides(common, "mesh_storage_overrides", target_platform, "native",
-                                 "zstd", output.compress_meshes, error))
+                                 "zstd", output.compress_meshes, error) ||
+        !apply_storage_overrides(common, "mesh_render_data_overrides", target_platform, "source",
+                                 "baked", output.bake_static_meshes, error))
     {
         return false;
     }
@@ -809,7 +815,7 @@ bool AssetBuildSystem::build(const std::filesystem::path& project_root,
     {
         return false;
     }
-    if (manifest.compress_textures || manifest.compress_meshes)
+    if (manifest.compress_textures || manifest.compress_meshes || manifest.bake_static_meshes)
     {
         std::set<Guid> selected_resources;
         for (const auto& item : manifest.items)
@@ -820,14 +826,16 @@ bool AssetBuildSystem::build(const std::filesystem::path& project_root,
         {
             const bool texture =
                 manifest.compress_textures && entry->kind == schema::AssetKind::texture;
-            const bool mesh = manifest.compress_meshes && entry->kind == schema::AssetKind::mesh;
+            const bool mesh = (manifest.compress_meshes || manifest.bake_static_meshes) &&
+                              entry->kind == schema::AssetKind::mesh;
             if ((!mesh && !texture) || !selected_resources.contains(entry->guid))
             {
                 continue;
             }
             auto [it, inserted] = prepared_entities.try_emplace(entry->guid);
             if ((inserted && !read_entity(root / "cache", *entry, it->second, last_error_)) ||
-                !(mesh ? pack_mesh(*entry, it->second, last_error_)
+                !(mesh ? pack_mesh(*entry, it->second, manifest.compress_meshes,
+                                  manifest.bake_static_meshes, last_error_)
                        : pack_texture(*entry, it->second, last_error_)))
             {
                 return false;

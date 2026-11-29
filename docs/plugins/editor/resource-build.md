@@ -53,6 +53,10 @@ keep = []
 
 业务只使用逻辑资源名；Windows 的程序旁 `assets/` 和 Android 的 APK `assets/` 都是宿主映射的内置内容根。`gen/`、`packs/` 和平台部署位置由构建与导出工具维护，不进入业务引用。打包不携带 SQLite、源 meta、项目设置或仅编辑器资源。
 
+## 静态网格渲染数据预计算
+
+`[common].mesh_render_data` 可选 `source`（默认）或 `baked`。例如 `mesh_render_data_overrides = { android = "baked" }` 仅对 Android 导出启用预计算。烘焙在正式资源构建中进行，与 `mesh_storage` 的 Zstd 压缩独立。构建器为无蒙皮网格生成静态包围盒和 GPU 属性流。GPU 取用的法线、切线、两套 UV 和颜色都在导出时整理，位置沿用原始顶点。源资源、碰撞与其他 CPU 消费者使用的原始模型数据继续保留。若追加数据会超出单个网格 64 MiB 的展开上限，构建器输出源网格，由运行时准备。
+
 ## 网格的无损存储
 
 在 `[common]` 中设置 `mesh_storage = "zstd"`，项目资源构建插件对选入运行目录的 Mesh 单独使用 Zstd level 3 压缩。缺省值 `"native"` 使用原生导入产物。仅在 Android 启用时可在同一表中设置 `mesh_storage_overrides = { android = "zstd" }`，平台专用值覆盖通用值。散文件和合并包共享该设置；压缩后体积更小的 Mesh 写为单个包含原始长度的标准 Zstd 帧，其余保留原始 EMS2 FlatBuffer。

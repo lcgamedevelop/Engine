@@ -71,6 +71,12 @@ table MeshLodData {
     indices16:[ushort];
 }
 
+table MeshStaticRenderData {
+    attributes:[ubyte] (required);
+    minimum:Vec3 (required);
+    maximum:Vec3 (required);
+}
+
 table MeshData {
     schema_version:uint = 2;
     path:string (required);
@@ -92,6 +98,7 @@ table MeshData {
     tangents32:[MeshFloat4];
     lightmap_texcoords32:[MeshFloat2];
     optimize_storage:bool = true;
+    static_render:MeshStaticRenderData;
 }
 
 root_type MeshData;
