@@ -203,12 +203,10 @@ CSM 在各纹素中心解包并比较深度，按子纹素位置连续插值比�
 
 ## 分簇光照、反射、水面与静态间接光
 
-主相机绘制内置标准不透明 PBR 材质时，如果场景只有一盏方向光，且当前视图未使用虚拟阴影或运行时虚拟纹理，渲染器可直接把这盏灯的方向、颜色和强度传给着色器。此路径使用同一套 PBR、级联阴影、环境光遮蔽和 IBL 计算。灯光或材质发生变化时，引擎在绘制当帧重新选择路径；项目按通常方式配置场景即可。局部灯、捕获、镜面反射以及自定义材质继续使用各自匹配的程序。
+Forward+ 对视图内的方向光统一求值，将点光和聚光灯分配给各自影响的视锥分区。场景可以同时使用多盏方向光，其中最多一盏可投射级联阴影。天空和 IBL 独立提供环境照明。实现沿用 RenderSystem、场景组件、材质资源与 scene_bake 插件。[上游适配记录](rendering-sources.md)
 
-实现沿用 RenderSystem、普通组件、材质资源与 scene_bake 插件；来源、固定版本和限制见[上游适配记录](rendering-sources.md)。
-
-- 灯光使用全视锥深度分簇，透明面按自身深度取灯；局部簇超预算时遍历完整灯列表，保持照明正确。项目 `settings/runtime-parallel.toml` 的 `[common.render]` 配置预算，移动端覆盖使用 `[platform.android.render]`，运行包读取汇总设置中的 `parallel.render`。
-- 主视图只有一盏方向光且无局部灯或局部阴影记录时，内置不透明 PBR 可选用单方向光程序。灯的方向、颜色和强度按视图传入，片元省去通用光源遍历，仍执行材质采样、IBL 及已开启的常规级联阴影。普通版与发光纹理数组版均支持这条路径。启用 VSM、RVT 可用、反射或捕获视图，以及没有专用程序的材质，使用各自的着色路径。选择条件见[场景光照及程序选择](../../src/engine/runtime/render/scene_draw.cpp)。
+- 分区覆盖整个视锥深度，透明面按自身深度查找局部灯。单个分区的灯数超出预算时，该分区遍历全部局部灯。项目 `settings/runtime-parallel.toml` 的 `[common.render]` 配置预算，Android 可通过 `[platform.android.render]` 覆盖。运行包读取汇总设置中的 `parallel.render`。
+- 主视图恰有一盏方向光且无局部灯或局部阴影记录时，内置不透明 PBR 可直接读取这盏灯的方向、颜色和强度，省去逐片元遍历。普通材质和发光纹理数组材质均保留原有的材质采样、遮蔽、IBL 与常规级联阴影。当另一盏灯进入视图的有效灯列表时，引擎当帧使用通用分簇程序。虚拟阴影（VSM）、运行时虚拟纹理（RVT）、反射、捕获和自定义材质使用各自匹配的程序。[场景光照与程序选择](../../src/engine/runtime/render/scene_draw.cpp)
 - 相机 `PostProcessComponent.SetScreenSpaceReflections(enabled, resolutionScale?, maxSteps?, maxDistance?, thickness?, roughnessCutoff?)` 开启 SSR；材质法线、粗糙度与 F0 来自共享表面 Shader。SSR 命中时替换 IBL 镜面的线性 split-sum 子项，其余环境反射近似保留；未命中保留原环境反射。没有启用 IBL 时，SSR 使用 DFG 拟合计算屏幕反射，不依赖残留的烘焙 LUT。首版没有时序降噪，屏幕外对象使用平面捕获或 IBL。
 - 反射面所在普通 Node 添加 `PlanarReflectionComponent`，局部 XZ 为平面；`SetSettings(resolutionScale, clipBias)` 设置捕获。独立镜像相机绘制建筑、裁切材质和蒙皮角色，不递归捕获透明面。超预算的面使用环境回退。
 - `builtin://shaders/water` 和 `builtin://materials/default-water` 提供双层流动法线、Fresnel、实时平面倒影、深度约束的屏幕折射及吸收。水仍是普通材质，参数由 `SetFloat/SetV*` 设置，常用参数为 `waterIor`（默认 1.333）、`waterFlow`、`refractionStrength`（0..1，默认 1，按折射率投影到背景）、`absorptionDistance`、`absorptionColor`、`shoreFadeDistance`、`reflectionStrength`。冻结的不透明颜色和透明输出、采样深度与深度附件分别保存，避免读写同一纹理。

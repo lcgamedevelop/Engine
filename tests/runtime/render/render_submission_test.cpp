@@ -1735,8 +1735,9 @@ int test()
     {
         return 1;
     }
-    if (meshlet_supported && (caps.supported & BGFX_CAPS_DRAW_INDIRECT_COUNT) == 0 &&
-        caps.limits.maxBlits >= 8 && caps.limits.maxVertexStreams >= 2 &&
+    if (meshlet_supported && caps.limits.maxBlits >= 8 && caps.limits.maxVertexStreams >= 2 &&
+        (caps.rendererType == bgfx::RendererType::Vulkan ||
+         (caps.supported & BGFX_CAPS_DRAW_INDIRECT_COUNT) == 0) &&
         renderer.supports_msaa_samples(4) &&
         bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::D32FS8,
                              BGFX_TEXTURE_RT_MSAA_X4 | BGFX_TEXTURE_RT_WRITE_ONLY) &&
