@@ -74,6 +74,8 @@ DCC 集成采用 USD 交换场景，专有材质与数据由 DCC 适配插件转
 
 模型格式与配置见[FBX / USD 导入](../plugins/editor/model-import.md)，材质参数与 Shader 绑定见[渲染模块](../runtime/rendering.md)。
 
+多张 UI 图片可通过项目中的 `.atlas` 源文件组织成纹理页。[图集配置与子图坐标](texture-atlas.md)
+
 ## 图片与半浮点纹理
 
 普通图片支持 PNG/JPG/JPEG/TGA/QOI，线性 HDR 图片支持 Radiance HDR 与单部件 EXR。新图片的 `.meta` 自动生成贴图导入设置，示例：

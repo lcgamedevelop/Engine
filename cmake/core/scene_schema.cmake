@@ -105,6 +105,7 @@ function(engine_add_scene_schema)
         shader
         material
         texture
+        atlas
         light_probe
         audio
         movie

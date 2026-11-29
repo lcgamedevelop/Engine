@@ -27,8 +27,8 @@ public:
     void release() noexcept;
     [[nodiscard]] bool activate(const std::string& key, const ResourceReference& document);
     void prune(std::span<const std::string> keys);
-    [[nodiscard]] bool texture_guid(std::string_view key, std::string_view path,
-                                    std::string& guid) const;
+    [[nodiscard]] bool resolve_image(std::string_view key, std::string_view path, std::string& guid,
+                                     std::string& rect) const;
     [[nodiscard]] bool healthy() const noexcept;
     Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
                                                 Rml::Span<const int> indices) override;
@@ -60,6 +60,7 @@ private:
     struct Document
     {
         std::map<std::string, ResourceReference, std::less<>> textures;
+        std::map<std::string, ResourceReference, std::less<>> atlases;
     };
     FontSystem& fonts_;
     RmlFont& font_engine_;

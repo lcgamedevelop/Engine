@@ -76,12 +76,16 @@ bool compile_shaders(std::string_view target, const std::filesystem::path& cache
     std::vector<std::filesystem::path> inputs{compiler};
     for (const auto name : {"vs_cube.sc",
                             "fs_cube.sc",
+                            "fs_cube_emission_array.sc",
+                            "fs_surface_emission_array.sc",
+                            "fs_rvt_emission_array.sc",
                             "vs_font.sc",
                             "fs_font.sc",
                             "varying.def.sc",
                             "font_varying.def.sc",
                             "pbr_helpers.sh",
                             "pbr_surface.sh",
+                            "hex_tiling.sh",
                             "pbr_lighting.sh",
                             "fs_rvt.sc",
                             "fs_surface.sc",
@@ -155,7 +159,8 @@ bool compile_shaders(std::string_view target, const std::filesystem::path& cache
     }
     for (const auto name :
          {"vs_cube", "vs_cube_instanced", "fs_cube", "fs_surface", "fs_rvt", "fs_water", "vs_font",
-          "fs_font", "vs_terrain", "fs_terrain_cube", "fs_terrain_surface", "fs_terrain_rvt"})
+          "fs_cube_emission_array", "fs_surface_emission_array", "fs_rvt_emission_array", "fs_font",
+          "vs_terrain", "fs_terrain_cube", "fs_terrain_surface", "fs_terrain_rvt"})
     {
         const std::string shader_name(name);
         const auto output = directory / name;
@@ -259,7 +264,13 @@ bool prepare_builtin_resources(std::string_view target, const std::filesystem::p
             {
                 shader->surface_fragment_code = shaders.find("fs_surface")->second;
             }
-            if (definition->path == "builtin://shaders/terrain-pbr")
+            if (definition->path == "builtin://shaders/pbr-emission-array")
+            {
+                shader->fragment_code = shaders.find("fs_cube_emission_array")->second;
+                shader->surface_fragment_code = shaders.find("fs_surface_emission_array")->second;
+                shader->rvt_fragment_code = shaders.find("fs_rvt_emission_array")->second;
+            }
+            else if (definition->path == "builtin://shaders/terrain-pbr")
             {
                 shader->vertex_code = shaders.find("vs_terrain")->second;
                 shader->fragment_code = shaders.find("fs_terrain_cube")->second;

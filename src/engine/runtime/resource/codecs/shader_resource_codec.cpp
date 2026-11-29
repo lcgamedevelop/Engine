@@ -154,6 +154,7 @@ bool ShaderResourceCodec::validate(const schema::ShaderDataT& data)
     }
     std::set<std::uint8_t> stages;
     std::set<std::string_view> sampler_uniforms;
+    std::set<std::string_view> layer_parameters;
     for (const auto& sampler : data.samplers)
     {
         if (!sampler || sampler->name.empty() || sampler->name.find('\0') != std::string::npos ||
@@ -168,6 +169,20 @@ bool ShaderResourceCodec::validate(const schema::ShaderDataT& data)
             return false;
         }
         const bool resource = sampler->source == schema::ShaderTextureSource::resource;
+        if (!sampler->array_layer_parameter.empty())
+        {
+            const auto found = std::ranges::find_if(data.parameters, [&](const auto& parameter)
+            {
+                return parameter->name == sampler->array_layer_parameter;
+            });
+            if (!resource || !sampler->exposed || found == data.parameters.end() ||
+                !(*found)->exposed || !(*found)->default_value.AsFloatValue() ||
+                (*found)->default_value.AsFloatValue()->value != 0.0f ||
+                !layer_parameters.insert(sampler->array_layer_parameter).second)
+            {
+                return false;
+            }
+        }
         const std::uint8_t dynamic_stage =
             sampler->source == schema::ShaderTextureSource::planar_reflection ? 8
             : sampler->source == schema::ShaderTextureSource::scene_color     ? 9
@@ -241,7 +256,8 @@ bool ShaderResourceCodec::validate_dependencies(const Resource& resource, Resour
         }
         const auto* texture = dependency(dependencies, sampler->default_texture);
         const auto* data = resource_detail::data<TextureResource>(texture);
-        if (!data || data->cube_map || !declares(resource, texture->info().guid))
+        if (!data || data->cube_map ||
+            (!sampler->array_layer_parameter.empty() && data->array_layers < 2) || !declares(resource, texture->info().guid))
         {
             error = "Invalid shader default texture";
             return false;

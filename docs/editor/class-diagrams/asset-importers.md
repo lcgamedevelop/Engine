@@ -37,6 +37,7 @@ classDiagram
     class SceneAssetImporter
     class PrefabAssetImporter
     class TextureImporter
+    class AtlasImporter
     class AudioImporter
     class ScriptImporter
     class SourceImporter
@@ -46,6 +47,7 @@ classDiagram
     AssetImporter <|-- PrefabAssetImporter
     AssetImporter <|-- SceneAssetImporter
     AssetImporter <|-- TextureImporter
+    AssetImporter <|-- AtlasImporter
     AssetImporter <|-- AudioImporter
     AssetImporter <|-- ScriptImporter
     AssetImporter <|-- SourceImporter
@@ -69,3 +71,5 @@ classDiagram
 - 新 id 通过 `AssetPipelineSystem::add_importer` 装配；已有 id 才能 `set_importer`。两者仅在已初始化且空闲时接受修改。编辑器基础库只包含扩展接口，格式解析及第三方库位于各自编辑器插件。
 
 - `finalize_dependencies` 在全批转换成功后、资源信封封装前执行，包含复用产物；Scene/Prefab 从最终节点收集精确运行引用，模板和 Model 保留为构建依赖。源码覆盖中未采用的旧材质不会因来源关系进入运行包。
+
+[图集源文件与页面依赖](../texture-atlas.md)

@@ -556,6 +556,98 @@ bool codec_tests()
                   "invalid native memory payload is rejected before graph admission");
 }
 
+bool atlas_codec_tests()
+{
+    ResourceSystem resources;
+    if (!test_support::register_resource_codecs(resources) || !resources.initialize({}))
+    {
+        return false;
+    }
+    test_support::ResourceFixture fixture;
+    auto texture = test_support::builtin<TextureResourceCodec>("builtin://textures/white-srgb");
+    if (!texture)
+    {
+        return false;
+    }
+    texture->path = "ui/hud.atlas/pages/0";
+    if (!add_payload(fixture, texture->path, schema::AssetKind::texture, pack(*texture, "ETEX")))
+    {
+        return false;
+    }
+    const auto page_guid = fixture.catalog.entries.back()->guid;
+    schema::AtlasDataT atlas;
+    auto& page = atlas.pages.emplace_back(std::make_unique<schema::AtlasPageT>());
+    page->texture_path = texture->path;
+    page->width = texture->width;
+    page->height = texture->height;
+    auto& region = atlas.regions.emplace_back(std::make_unique<schema::AtlasRegionT>());
+    region->key = "icons/heart.png";
+    region->width = page->width;
+    region->height = page->height;
+    if (!add_payload(fixture, "ui/hud.atlas", schema::AssetKind::atlas, pack(atlas, "EATL"),
+                     {page_guid}))
+    {
+        return false;
+    }
+    region->x = UINT32_MAX;
+    if (!add_payload(fixture, "invalid.atlas", schema::AssetKind::atlas, pack(atlas, "EATL"),
+                     {page_guid}) || !fixture.publish(resources))
+    {
+        return false;
+    }
+    std::unique_ptr<Resource> value;
+    std::unique_ptr<Resource> image;
+    std::unique_ptr<Resource> invalid;
+    if (!fixture.read(resources, "ui/hud.atlas", value) ||
+        !fixture.read(resources, texture->path, image))
+    {
+        return false;
+    }
+    region->x = 0;
+    page->kind = schema::AtlasPageKind::array;
+    page->layers = 2;
+    auto copy = std::make_unique<schema::AtlasRegionT>(*region);
+    copy->key = "other/heart.png";
+    copy->layer = 1;
+    atlas.regions.push_back(std::move(copy));
+    AtlasResourceCodec atlas_codec;
+    std::string error;
+    const auto valid_layout = [&]
+    { return atlas_codec.validate_data(AtlasResource(value->info(), atlas), error); };
+    if (!expect(valid_layout(), "array atlas resolves duplicate basenames by full key"))
+    {
+        return false;
+    }
+    const Resource* image_pointer = image.get();
+    if (!expect(!atlas_codec.validate_dependencies(AtlasResource(value->info(), atlas),
+                                                   {&image_pointer, 1}, error),
+                "ordinary textures cannot back array atlas pages"))
+    {
+        return false;
+    }
+    atlas.regions.back()->layer = 0;
+    if (!expect(!valid_layout(), "two array regions cannot alias a layer"))
+    {
+        return false;
+    }
+    atlas.regions.back()->layer = 2;
+    if (!expect(!valid_layout(), "array atlas rejects out of bounds layers"))
+    {
+        return false;
+    }
+    const auto* parsed = resource_detail::data<AtlasResource>(value.get());
+    return expect(parsed && find_atlas_region(*parsed, "icons/heart.png") ==
+                                parsed->regions.front().get() &&
+                      !find_atlas_region(*parsed, "heart.png"),
+                  "atlas resolves complete source path to a borrowed region") &&
+           expect(test_support::validate_dependencies(resources, *value, {image.get()}),
+                  "atlas loads with the declared 2D page") &&
+           expect(!test_support::validate_dependencies(resources, *value, {}),
+                  "atlas rejects a missing page") &&
+           expect(!fixture.read(resources, "invalid.atlas", invalid),
+                  "atlas rejects overflowing region bounds");
+}
+
 bool movie_codec_tests()
 {
     ResourceSystem resources;
@@ -614,5 +706,5 @@ bool movie_codec_tests()
 
 int main()
 {
-    return codec_tests() && movie_codec_tests() ? 0 : 1;
+    return codec_tests() && atlas_codec_tests() && movie_codec_tests() ? 0 : 1;
 }

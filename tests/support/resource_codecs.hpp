@@ -3,6 +3,7 @@
 #include "runtime/resource/builtin_resources.hpp"
 #include "runtime/resource/codecs/animation_resource_codec.hpp"
 #include "runtime/resource/codecs/animation_retarget_resource_codec.hpp"
+#include "runtime/resource/codecs/atlas_resource_codec.hpp"
 #include "runtime/resource/codecs/audio_resource_codec.hpp"
 #include "runtime/resource/codecs/font_resource_codec.hpp"
 #include "runtime/resource/codecs/light_probe_resource_codec.hpp"
@@ -95,6 +96,7 @@ inline bool register_resource_codecs(engine::ResourceSystem& resources)
            resources.add<engine::ShaderResourceCodec>() &&
            resources.add<engine::MaterialResourceCodec>() &&
            resources.add<engine::TextureResourceCodec>() &&
+           resources.add<engine::AtlasResourceCodec>() &&
            resources.add<engine::AudioResourceCodec>() &&
            resources.add<engine::MovieResourceCodec>() &&
            resources.add<engine::FontResourceCodec>() && resources.add<engine::UiResourceCodec>() &&

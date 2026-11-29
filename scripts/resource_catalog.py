@@ -167,7 +167,7 @@ def parse_catalog(snapshot, target_platform="android"):
             or guid == "00000000-0000-0000-0000-000000000000"
             or guid in identities
             or logical in paths
-            or kind > 20  # AssetKind in the current schema ends with terrain_block=20.
+            or kind > 21  # AssetKind in the current schema ends with atlas=21.
             or version != 2
             or not re.fullmatch(r"[0-9a-f]{16}", checksum)
             or mount != "content"

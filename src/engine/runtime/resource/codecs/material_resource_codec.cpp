@@ -158,19 +158,37 @@ bool MaterialResourceCodec::validate_dependencies(const Resource& resource,
         return false;
     }
     const auto* shader = dependency(dependencies, material->shader_guid);
+    const auto* definition = resource_detail::data<ShaderResource>(shader);
     if (!shader || shader->info().path != material->shader_path ||
-        !validate(*material, resource_detail::data<ShaderResource>(shader)))
+        !validate(*material, definition))
     {
         return false;
     }
     for (const auto& binding : material->textures)
     {
         const auto* texture = dependency(dependencies, binding->texture_guid);
-        if (!texture || !resource_detail::data<TextureResource>(texture) ||
-            resource_detail::data<TextureResource>(texture)->cube_map ||
-            texture->info().path != binding->texture_path)
+        const auto* image = resource_detail::data<TextureResource>(texture);
+        if (!image || image->cube_map || texture->info().path != binding->texture_path)
         {
             return false;
+        }
+        const auto sampler = std::ranges::find_if(definition->samplers, [&](const auto& item)
+        { return item->name == binding->name; });
+        const auto& layer_name = (*sampler)->array_layer_parameter;
+        if (!layer_name.empty() && image->array_layers < 2)
+        {
+            return false;
+        }
+        if (!layer_name.empty())
+        {
+            const auto field = std::ranges::find_if(material->parameters, [&](const auto& item)
+            { return item->name == layer_name; });
+            const float layer = field == material->parameters.end()
+                                    ? 0.0f : (*field)->value.AsFloatValue()->value;
+            if (std::floor(layer) != layer || layer < 0 || layer >= image->array_layers)
+            {
+                return false;
+            }
         }
     }
     return true;

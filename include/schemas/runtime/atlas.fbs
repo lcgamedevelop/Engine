@@ -1,0 +1,30 @@
+namespace engine.schema;
+
+enum AtlasPageKind:ubyte { sprite, array }
+
+table AtlasPage {
+    texture_path:string (required);
+    width:uint;
+    height:uint;
+    kind:AtlasPageKind = sprite;
+    layers:uint = 1;
+}
+
+table AtlasRegion {
+    key:string (required);
+    page:uint;
+    layer:uint;
+    x:uint;
+    y:uint;
+    width:uint;
+    height:uint;
+}
+
+table AtlasData {
+    schema_version:uint = 1;
+    pages:[AtlasPage] (required);
+    regions:[AtlasRegion] (required);
+}
+
+root_type AtlasData;
+file_identifier "EATL";

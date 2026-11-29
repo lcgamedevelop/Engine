@@ -19,7 +19,8 @@ inline bool valid_builtin_pbr_options(const schema::MaterialDataT& material,
                                       const schema::ShaderDataT& shader)
 {
     ENGINE_PROFILE_FUNCTION_PROBE();
-    if (shader.path != "builtin://shaders/pbr")
+    if (shader.path != "builtin://shaders/pbr" &&
+        shader.path != "builtin://shaders/pbr-emission-array")
     {
         return true;
     }

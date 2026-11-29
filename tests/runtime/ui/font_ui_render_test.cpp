@@ -187,10 +187,33 @@ bool prepare_images(const fs::path& project)
                      "textures = [\"textures/red.png\", \"textures/blue.png\"]");
     document.insert(body,
                     "<div style=\"display: block; position: absolute; right: 8px; top: 8px;\">"
-                    "<img src=\"textures/red.png\" width=\"24\" height=\"24\"/>"
+                    "<img id=\"test-red\" src=\"textures/red.png\" width=\"24\" height=\"24\"/>"
                     "<img src=\"" +
                         std::string(blue_texture_guid) + "\" width=\"24\" height=\"24\"/></div>\n");
-    return write_text(meta, settings) && write_text(markup, document);
+    if (!write_text(meta, settings) || !write_text(markup, document))
+    {
+        return false;
+    }
+    const auto atlas_path = project / "assets/ui/colors.atlas";
+    const auto fixture =
+        engine::PathUtils::from_utf8(__FILE__).parent_path() / "fixtures/colors.atlas";
+    std::error_code error;
+    if (!fs::copy_file(fixture, atlas_path, error) ||
+        !write_meta(atlas_path, "16c98bbf-24d0-4922-919b-e2a0c1e68428", "atlas"))
+    {
+        return false;
+    }
+    const std::string_view red = "textures/red.png";
+    document.replace(document.find(red), red.size(), "ui/colors.atlas#textures/red.png");
+    document.replace(document.find(blue_texture_guid), blue_texture_guid.size(),
+                     "ui/colors.atlas#textures/blue.png");
+    settings.replace(
+        at, std::string_view("textures = [\"textures/red.png\", \"textures/blue.png\"]").size(),
+        "atlases = [\"ui/colors.atlas\"]");
+    const auto guid = settings.find("guid = \"") + 8;
+    settings.replace(guid, 36, "d542e130-ce1e-4eb8-876b-919e25a05dc3");
+    return write_text(project / "assets/ui/launcher-atlas.rml", document) &&
+           write_text(project / "assets/ui/launcher-atlas.rml.meta", settings);
 }
 
 bool prepare_multiple_documents(const fs::path& project)
@@ -483,6 +506,51 @@ struct Systems
                       "GPU callback wrote a PNG image");
     }
 };
+
+bool atlas_presentation(Systems& systems, const fs::path& screenshots)
+{
+    auto* scene = systems.load_scene("scenes/launcher.scene");
+    if (!scene)
+    {
+        return false;
+    }
+    auto view = single_ui_component(*scene);
+    if (!view || !systems.frames(12) || !systems.screenshot(screenshots, "atlas-standalone.png"))
+    {
+        return false;
+    }
+    const auto plain = gpu_counts();
+    if (!systems.bind(view, "ui/launcher-atlas.rml") || !systems.frames(12) ||
+        !systems.screenshot(screenshots, "atlas-packed.png"))
+    {
+        return false;
+    }
+    const auto packed = gpu_counts();
+    std::vector<std::byte> before, after;
+    engine::UiElementHandle image;
+    if (!expect(plain.textures == packed.textures + 1,
+                "two UI images share one atlas GPU texture") ||
+        !expect(
+            engine::VirtualFileSystem::read_file(screenshots / "atlas-standalone.png", before) &&
+                engine::VirtualFileSystem::read_file(screenshots / "atlas-packed.png", after) &&
+                !before.empty() && before == after,
+            "standalone and atlas UI screenshots are identical") ||
+        !expect(
+            systems.ui.find_element(view.node().id(), "test-red", image) &&
+                !systems.ui.set_image(image, "ui/colors.atlas#textures/missing.png") &&
+                systems.ui.set_image(image, "ui/colors.atlas#textures/blue.png") &&
+                systems.frames() && systems.screenshot(screenshots, "atlas-switched.png") &&
+                engine::VirtualFileSystem::read_file(screenshots / "atlas-switched.png", after) &&
+                after != before,
+            "SetImage switches the displayed region on the same atlas page"))
+    {
+        return false;
+    }
+    std::printf("Atlas UI: %u vs %u live GPU textures; screenshots identical.\n",
+                static_cast<unsigned>(plain.textures), static_cast<unsigned>(packed.textures));
+    systems.stop_scene();
+    return systems.frames();
+}
 
 bool document_generations(Systems& systems, const fs::path& project, const GpuCounts& idle)
 {
@@ -1093,6 +1161,10 @@ bool run(Systems& systems, const fs::path& project, const fs::path& screenshots)
     }
     const auto idle = gpu_counts();
     const auto idle_draws = bgfx::getStats()->numDraw;
+    if (!atlas_presentation(systems, screenshots))
+    {
+        return false;
+    }
     SDL_Window* const original_window = systems.window.native_window();
     for (int cycle = 0; cycle < 3; ++cycle)
     {

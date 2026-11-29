@@ -16,9 +16,12 @@
 #include "runtime/schema/texture_generated.h"
 
 #include "fs_cube.bin.h"
+#include "fs_cube_emission_array.bin.h"
 #include "fs_font.bin.h"
 #include "fs_rvt.bin.h"
+#include "fs_rvt_emission_array.bin.h"
 #include "fs_surface.bin.h"
+#include "fs_surface_emission_array.bin.h"
 #include "fs_terrain_cube.bin.h"
 #include "fs_terrain_rvt.bin.h"
 #include "fs_terrain_surface.bin.h"
@@ -50,7 +53,7 @@ const schema::AssetCatalogDataT& builtin_resource_catalog()
         ENGINE_PROFILE_FUNCTION_PROBE();
         schema::AssetCatalogDataT result;
         result.schema_version = 4;
-        result.revision = "builtin-6";
+        result.revision = "builtin-7";
         const auto add = [&result](const char* guid, const char* path, schema::AssetKind kind,
                                    const char* dependency)
         {
@@ -101,18 +104,28 @@ const schema::AssetCatalogDataT& builtin_resource_catalog()
             schema::AssetKind::texture, nullptr);
         add("00000000-0000-4000-8000-000000000012", "builtin://shaders/terrain-pbr",
             schema::AssetKind::shader, nullptr);
+        add("00000000-0000-4000-8000-000000000013", "builtin://shaders/pbr-emission-array",
+            schema::AssetKind::shader, nullptr);
         for (auto& entry : result.entries)
         {
-            if (entry->kind == schema::AssetKind::shader && entry->path != "builtin://shaders/font")
+            if (entry->path == "builtin://shaders/terrain-pbr")
+            {
+                entry->dependencies = {
+                    "00000000-0000-4000-8000-00000000000f", "00000000-0000-4000-8000-000000000010",
+                    "00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000008"};
+            }
+            else if (entry->kind == schema::AssetKind::shader &&
+                     entry->path != "builtin://shaders/font")
             {
                 entry->dependencies = {"00000000-0000-4000-8000-000000000006",
                                        "00000000-0000-4000-8000-000000000007",
                                        "00000000-0000-4000-8000-000000000008"};
+                if (entry->path == "builtin://shaders/pbr-emission-array")
+                {
+                    entry->dependencies.emplace_back("00000000-0000-4000-8000-00000000000f");
+                }
             }
         }
-        result.entries.back()->dependencies = {
-            "00000000-0000-4000-8000-00000000000f", "00000000-0000-4000-8000-000000000010",
-            "00000000-0000-4000-8000-000000000011", "00000000-0000-4000-8000-000000000008"};
         return result;
     }();
     return catalog;
@@ -157,16 +170,30 @@ schema::ShaderDataT surface_shader(const char* shader_path, float lighting_mode)
 {
     ENGINE_PROFILE_FUNCTION();
     const bool unlit = lighting_mode == 1.0F;
+    const bool emission_array =
+        std::string_view(shader_path) == "builtin://shaders/pbr-emission-array";
     schema::ShaderDataT shader;
     shader.path = shader_path;
     shader.meshlet_culling_compatible = true;
     shader.vertex_code.assign(std::begin(vs_cube), std::end(vs_cube));
     shader.instanced_vertex_code.assign(std::begin(vs_cube_instanced), std::end(vs_cube_instanced));
-    shader.fragment_code.assign(std::begin(fs_cube), std::end(fs_cube));
-    shader.surface_fragment_code.assign(std::begin(fs_surface), std::end(fs_surface));
-    if (lighting_mode == 0.0F)
+    if (emission_array)
     {
-        shader.rvt_fragment_code.assign(std::begin(fs_rvt), std::end(fs_rvt));
+        shader.fragment_code.assign(std::begin(fs_cube_emission_array),
+                                    std::end(fs_cube_emission_array));
+        shader.surface_fragment_code.assign(std::begin(fs_surface_emission_array),
+                                            std::end(fs_surface_emission_array));
+        shader.rvt_fragment_code.assign(std::begin(fs_rvt_emission_array),
+                                        std::end(fs_rvt_emission_array));
+    }
+    else
+    {
+        shader.fragment_code.assign(std::begin(fs_cube), std::end(fs_cube));
+        shader.surface_fragment_code.assign(std::begin(fs_surface), std::end(fs_surface));
+        if (lighting_mode == 0.0F)
+        {
+            shader.rvt_fragment_code.assign(std::begin(fs_rvt), std::end(fs_rvt));
+        }
     }
     auto color = std::make_unique<schema::ShaderParameterT>();
     color->name = "baseColor";
@@ -228,7 +255,8 @@ schema::ShaderDataT surface_shader(const char* shader_path, float lighting_mode)
     uv_transform->default_value.Set(std::move(uv_value));
     shader.parameters.push_back(std::move(uv_transform));
     // Optional UV0 de-tiling is a named PBR capability, with no fixed material kind.
-    const bool hex_exposed = std::string_view(shader_path) == "builtin://shaders/pbr";
+    const bool hex_exposed =
+        emission_array || std::string_view(shader_path) == "builtin://shaders/pbr";
     shader.parameters.push_back(
         scalar_parameter("hexTilingEnabled", "u_hex_tiling", 0, 0.0F, hex_exposed));
     shader.parameters.push_back(
@@ -252,7 +280,17 @@ schema::ShaderDataT surface_shader(const char* shader_path, float lighting_mode)
     add_sampler("normalTexture", "s_normal", 1, "builtin://textures/flat-normal");
     add_sampler("ormTexture", "s_orm", 2, "builtin://textures/white-linear");
     add_sampler("specularTexture", "s_specular", 3, "builtin://textures/white-linear");
-    add_sampler("emissionTexture", "s_emission", 4, "builtin://textures/white-srgb");
+    add_sampler("emissionTexture", "s_emission", 4,
+                emission_array ? "builtin://textures/white-srgb-array"
+                               : "builtin://textures/white-srgb");
+    if (emission_array)
+    {
+        shader.samplers.back()->array_layer_parameter = "atlasEmissionLayer";
+        auto layer =
+            scalar_parameter("atlasEmissionLayer", "u_atlas_emission_layer", 0, 0.0F, true);
+        layer->maximum = 65534;
+        shader.parameters.push_back(std::move(layer));
+    }
     return shader;
 }
 
@@ -451,6 +489,7 @@ const BuiltinDefinitions& builtin_definitions()
         }
         result.meshes.push_back(std::move(cube));
         result.shaders.push_back(surface_shader("builtin://shaders/pbr", 0.0F));
+        result.shaders.push_back(surface_shader("builtin://shaders/pbr-emission-array", 0.0F));
         result.shaders.push_back(surface_shader("builtin://shaders/unlit", 1.0F));
         result.shaders.push_back(surface_shader("builtin://shaders/blinn-phong", 2.0F));
         result.shaders.push_back(water_shader());

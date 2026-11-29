@@ -56,6 +56,7 @@ bool read_sampler(const toml::table& table, schema::ShaderSamplerT& sampler, std
     sampler.name = table["name"].value_or(std::string{});
     sampler.uniform_name = table["uniform"].value_or(std::string{});
     sampler.default_texture = table["default_texture"].value_or(std::string{});
+    sampler.array_layer_parameter = table["array_layer_parameter"].value_or(std::string{});
     const auto source = table["source"].value_or(std::string("resource"));
     if (source == "resource")
     {
@@ -85,7 +86,10 @@ bool read_sampler(const toml::table& table, schema::ShaderSamplerT& sampler, std
         sampler.source == schema::ShaderTextureSource::planar_reflection ? 8
         : sampler.source == schema::ShaderTextureSource::scene_color     ? 9
                                                                          : 10;
-    if ((table.contains("source") && !table["source"].is_string()) ||
+    if ((table.contains("array_layer_parameter") &&
+         (!table["array_layer_parameter"].is_string() || sampler.array_layer_parameter.empty() ||
+          !resource || !sampler.exposed)) ||
+        (table.contains("source") && !table["source"].is_string()) ||
         (table.contains("default_texture") && !table["default_texture"].is_string()) ||
         (table.contains("exposed") && !table["exposed"].is_boolean()) ||
         (resource ? (!stage || *stage < 0 || *stage > 4)

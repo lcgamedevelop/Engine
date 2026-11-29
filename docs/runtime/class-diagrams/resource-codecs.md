@@ -2,7 +2,7 @@
 
 [类图索引](../../class-diagrams/index.md) · [统一生命周期](resource-lifecycle.md) · [资源对象](resource.md) · [核心读取](resource-system.md) · [资源插件](../../plugins/runtime/class-diagrams/resource-graph.md)
 
-当前契约已实现；验证范围见[测试文档](../../testing.md)。 覆盖当前 asset_catalog.fbs 的全部 20 种 AssetKind。生命周期一致；数据表示和合法性规则由各自类型处理器负责。
+当前契约已实现；验证范围见[测试文档](../../testing.md)。 类型由 asset_catalog.fbs 声明。生命周期一致；数据表示和合法性规则由各自类型处理器负责。
 
 ## 最小扩展接口
 
@@ -16,6 +16,10 @@ classDiagram
         +validate_data(const Resource& resource, string& error) bool*
         +validate_dependencies(const Resource& resource, ResourceView dependencies, string& error) bool*
     }
+    class AtlasResourceCodec
+    ResourceCodec <|-- AtlasResourceCodec
+    AtlasResourceCodec ..> AtlasResource : 解码图集及校验页面依赖
+    AtlasResourceCodec ..> TextureResource : 借用已加载的页面
     class MeshResourceCodec
     class MovieResourceCodec
     class TerrainResourceCodec
@@ -70,6 +74,7 @@ classDiagram
 | light_probe | LightProbeDataT | LightProbeResourceCodec | 核心；探针采样、尺寸与系数范围 |
 | prefab | PrefabDataT | PrefabResourceCodec | 核心；模板身份、局部引用和声明依赖 |
 | animation_retarget_profile | AnimationRetargetProfileDataT | AnimationRetargetResourceCodec | 核心；源/目标骨架身份与映射合法性 |
+| atlas | AtlasDataT | AtlasResourceCodec | 核心；子图按完整源逻辑路径排序，记录二维纹理页内像素矩形或原生数组纹理的整层。数组页须匹配物理纹理层数，每层恰好一个成员，UI 只消费二维子矩形。 |
 | movie | MovieDataT | MovieResourceCodec | 核心；视频封装、帧信息、颜色元数据和独立音频依赖 |
 
 只读载荷声明随类型放独立头文件；插件类型声明和处理器留在该运行时插件。资源核心的基类、登记器和源文件不 include 插件头。核心类型逐文件位于 runtime/resource/codecs/；插件用自身 codecs/，由可执行宿主在所选插件依赖闭包内显式 add<TCodec>()。

@@ -1,6 +1,7 @@
 #include "editor/asset_pipeline/asset_importer_registry.hpp"
 #include "runtime/performance/profiling.hpp"
 
+#include "editor/asset_pipeline/importers/atlas_importer.hpp"
 #include "editor/asset_pipeline/importers/audio_importer.hpp"
 #include "editor/asset_pipeline/importers/ktx_texture_importer.hpp"
 #include "editor/asset_pipeline/importers/light_probe_importer.hpp"
@@ -26,7 +27,7 @@ bool AssetImporterRegistry::initialize()
     }
     if (!add<MeshImporter>() || !add<ShaderImporter>() || !add<MaterialImporter>() ||
         !add<PrefabAssetImporter>() || !add<SceneAssetImporter>() || !add<TextureImporter>() ||
-        !add<KtxTextureImporter>() || !add<AudioImporter>() || !add<LightProbeImporter>() ||
+        !add<AtlasImporter>() || !add<KtxTextureImporter>() || !add<AudioImporter>() || !add<LightProbeImporter>() ||
         !add<ScriptImporter>() || !add<SourceImporter>(true))
     {
         clear();

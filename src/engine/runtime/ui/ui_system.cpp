@@ -1317,10 +1317,20 @@ bool UiSystem::set_image(UiElementHandle handle, std::string_view path)
     {
         return false;
     }
-    std::string guid;
-    if (!state_->renderer.texture_guid(document->key, path, guid))
+    std::string guid, rect;
+    if (!state_->renderer.resolve_image(document->key, path, guid, rect))
     {
         return false;
+    }
+    if (!rect.empty())
+    {
+        tracked->reference->SetAttribute("rect", rect);
+        tracked->reference->SetAttribute("data-engine-atlas", "1");
+    }
+    else if (tracked->reference->HasAttribute("data-engine-atlas"))
+    {
+        tracked->reference->RemoveAttribute("data-engine-atlas");
+        tracked->reference->RemoveAttribute("rect");
     }
     tracked->reference->SetAttribute("src", guid);
     return true;
