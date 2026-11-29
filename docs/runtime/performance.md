@@ -190,6 +190,18 @@ xcrun xctrace export --input recording.trace \
 
 完整宿主帧、关键阶段、实际 bgfx 回调和原生视图记录应由具体测试流程按目标检查，不能仅以 trace 文件存在判定采集完成。分析器拒绝交叉的 CPU 区间、缺失的自身时间、倒序的原生时间戳及回调失配；失败保留原始输入。根帧的直接阶段覆盖率只说明顶层区间包住了多少时间，不表示所有函数已细分；线程覆盖与等待都是墙钟观测，不是 CPU 利用率。
 
+### Android 真机采集
+
+在 Android Release 预设中启用 Tracy，使用项目的资源构建插件生成分析 APK。CMake 开关同时控制 Tracy 客户端及分析包清单中的 `android.permission.INTERNET`。普通发行构建使用 `-DENGINE_ENABLE_TRACY=OFF`。以下命令中的 `ASSET_BUILDER` 为已构建的宿主 `asset_build_app`，`ANDROID_SERIAL` 为设备序列号。
+
+```sh
+cmake --preset android-arm64-release -DENGINE_ENABLE_TRACY=ON
+python3 scripts/build_android.py --config release --project projects/render-lab --asset-builder "$ASSET_BUILDER"
+adb -s "$ANDROID_SERIAL" forward tcp:18086 tcp:8086
+```
+
+安装并启动分析 APK 后，在主机上向上述采集命令传入 `--address 127.0.0.1 --port 18086`。采集结束后使用 `adb -s "$ANDROID_SERIAL" forward --remove tcp:18086` 释放此次转发。
+
 ## 统计口径
 
 - 帧报告均值、P50/P95/P99/max、样本数及实际吞吐；说明分位数算法，保持两版一致。

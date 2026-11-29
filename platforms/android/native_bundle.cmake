@@ -81,7 +81,7 @@ endif()
 file(
     GENERATE
     OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/android/script-runtime.properties"
-    CONTENT "backend=${_engine_android_script_backend}\nicu=${_engine_android_has_icu}\n")
+    CONTENT "backend=${_engine_android_script_backend}\nicu=${_engine_android_has_icu}\ntracy=$<IF:$<BOOL:${ENGINE_ENABLE_TRACY}>,true,false>\n")
 # 保存实际链接输入，便于验证所选 VM 和唯一原生库。
 target_link_options(engine_app PRIVATE "LINKER:-Map,${CMAKE_CURRENT_BINARY_DIR}/engine_app.map")
 # SDL 的 JNI 注册由 Java 虚拟机调用，静态链接时显式保留其入口。
