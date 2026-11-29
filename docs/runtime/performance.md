@@ -204,31 +204,7 @@ xcrun xctrace export --input recording.trace \
 
 ### Android 真机采集
 
-在 Android Release 预设中启用 Tracy，使用项目的资源构建插件生成分析 APK。CMake 开关同时控制 Tracy 客户端及分析包清单中的 `android.permission.INTERNET`。普通发行构建使用 `-DENGINE_ENABLE_TRACY=OFF`。以下命令中的 `ASSET_BUILDER` 为已构建的宿主 `asset_build_app`，`ANDROID_SERIAL` 为设备序列号。
-
-```sh
-cmake --preset android-arm64-release -DENGINE_ENABLE_TRACY=ON
-python3 scripts/build_android.py --config release --project projects/render-lab --asset-builder "$ASSET_BUILDER"
-adb -s "$ANDROID_SERIAL" forward tcp:18086 tcp:8086
-```
-
-安装并启动分析 APK 后，在主机上向上述采集命令传入 `--address 127.0.0.1 --port 18086`。采集结束后使用 `adb -s "$ANDROID_SERIAL" forward --remove tcp:18086` 释放此次转发。
-
-### Android 真机瓶颈定位方案
-
-先离线打开已有的 Tracy 原始记录、系统 trace 和对应源码，用实际上屏的慢帧定位线程或渲染通道。若能从已有证据确定改动位置，到此结束诊断。若只能定位到通道，先写明尚待区分的原因、能区分它们的观测量，以及不同结果分别会改变哪项优化决定。讨论方案期间暂停出包和上机。
-
-**一次系统采集。** 对骁龙 Adreno 优先用 Google Android Performance Analyzer（APA）。在录制设置中核对当前设备实际提供的数据源、计数器名称和单位，准备与 APK Build ID 匹配的原生调试符号。把应用的上屏帧、CPU 调度与函数栈、Vulkan 通道标记及相关 GPU 计数器放进同一份 Perfetto 配置，预热后录下一个固定镜头或一段明确的复现动作。只选与问题相关且可以同时采集的计数器，保存原始 trace、实际配置和设备能力清单，供后续离线查询。[APA 录制设置](https://developer.android.com/android-performance-analyzer/run) · [Perfetto 调度与调用栈联合采样](https://perfetto.dev/docs/quickstart/callstack-sampling)
-
-| 要决定改哪里 | 同一时间窗内要看的证据 |
-| --- | --- |
-| CPU 函数、调度或等待 | 在慢帧内区分线程正在运行、已就绪待调度、睡眠或阻塞的时长。用正在运行时的符号化调用栈定位函数；用唤醒事件、锁或 GPU 完成信号定位等待对象。仅有区段墙钟耗时，无法推导函数实际占用 CPU 的时间。 |
-| GPU 着色、纹理或内存带宽 | 以 Vulkan 通道标记对齐 GPU 活动和设备公开的着色单元、纹理等待、外存读写等计数。区分设备级计数和可归属到通道的计数。判断带宽受限要有实际吞吐及相符的等待或饱和证据；显存占用、绘制数和 GPU 忙碌率各自不能给出这个结论。 |
-| 某个附件或 Shader 是否做了多余工作 | 当系统记录已定位到通道，但缺少管线状态时，再考虑用 Android GPU Inspector（AGI）单帧抓取。核对实际绑定的 Shader、贴图和颜色附件，沿后续通道检查读者及 load/store 操作。仅凭源码中声明了采样器或第二路输出，不能认定发生了多余的外存读写。[AGI 单帧检查](https://developer.android.com/agi/frame-trace/frame-profiler) |
-
-CPU 专项可使用开源的 Android NDK Simpleperf 查看原生函数热点；Arm Streamline 可用来分析 Arm CPU，其 GPU 硬件分析面向 Mali 和 Immortalis。按设备与证据缺口选工具，无需把同一场景依次跑遍各工具。[Simpleperf](https://developer.android.com/ndk/guides/simpleperf) · [Arm Streamline](https://support.arm.com/tools-and-software/streamline-performance-analyzer)
-
-报告写明慢在哪里、哪些观测支持该成因，以及对应的引擎代码或资源位置。缺少计数器、符号或通道关联时，把具体缺项与仍无法区分的原因写入报告。只有新增观测能改变优化决定时才安排补采。正式优化沿用相同画质和固定输入，用实际上屏帧耗与同机位图像复核。
+Android 分析包与原生符号、Tracy 端口、Perfetto 同窗采样、GPU 厂商计数器和离线查询见[Android 性能工具使用指南](android-profiling-tools.md)。读取结果时先对齐实际上屏、引擎 GPU 源帧和驱动通道，再区分提交线程的运行与等待、着色时间和外存等待。设备级计数的通道归属以重叠窗口为限。实际读数及适用场景见[Android 真机不透明绘制基线](../testing.md#android-真机不透明绘制基线)。
 
 ## 统计口径
 

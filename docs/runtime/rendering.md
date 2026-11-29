@@ -208,6 +208,7 @@ CSM 在各纹素中心解包并比较深度，按子纹素位置连续插值比�
 实现沿用 RenderSystem、普通组件、材质资源与 scene_bake 插件；来源、固定版本和限制见[上游适配记录](rendering-sources.md)。
 
 - 灯光使用全视锥深度分簇，透明面按自身深度取灯；局部簇超预算时遍历完整灯列表，保持照明正确。项目 `settings/runtime-parallel.toml` 的 `[common.render]` 配置预算，移动端覆盖使用 `[platform.android.render]`，运行包读取汇总设置中的 `parallel.render`。
+- 主视图只有一盏方向光且无局部灯或局部阴影记录时，内置不透明 PBR 可选用单方向光程序。灯的方向、颜色和强度按视图传入，片元省去通用光源遍历，仍执行材质采样、IBL 及已开启的常规级联阴影。普通版与发光纹理数组版均支持这条路径。启用 VSM、RVT 可用、反射或捕获视图，以及没有专用程序的材质，使用各自的着色路径。选择条件见[场景光照及程序选择](../../src/engine/runtime/render/scene_draw.cpp)。
 - 相机 `PostProcessComponent.SetScreenSpaceReflections(enabled, resolutionScale?, maxSteps?, maxDistance?, thickness?, roughnessCutoff?)` 开启 SSR；材质法线、粗糙度与 F0 来自共享表面 Shader。SSR 命中时替换 IBL 镜面的线性 split-sum 子项，其余环境反射近似保留；未命中保留原环境反射。没有启用 IBL 时，SSR 使用 DFG 拟合计算屏幕反射，不依赖残留的烘焙 LUT。首版没有时序降噪，屏幕外对象使用平面捕获或 IBL。
 - 反射面所在普通 Node 添加 `PlanarReflectionComponent`，局部 XZ 为平面；`SetSettings(resolutionScale, clipBias)` 设置捕获。独立镜像相机绘制建筑、裁切材质和蒙皮角色，不递归捕获透明面。超预算的面使用环境回退。
 - `builtin://shaders/water` 和 `builtin://materials/default-water` 提供双层流动法线、Fresnel、实时平面倒影、深度约束的屏幕折射及吸收。水仍是普通材质，参数由 `SetFloat/SetV*` 设置，常用参数为 `waterIor`（默认 1.333）、`waterFlow`、`refractionStrength`（0..1，默认 1，按折射率投影到背景）、`absorptionDistance`、`absorptionColor`、`shoreFadeDistance`、`reflectionStrength`。冻结的不透明颜色和透明输出、采样深度与深度附件分别保存，避免读写同一纹理。
@@ -240,6 +241,8 @@ Metal 能力检查沿用上游实际访问契约：本通道的 R16F、RGBA8、R
 HDR 与 Bloom 适配固定 bgfx commit `7a70927d2af7ffcc5cef9c9e8f4c821e31fcb099` 的 [09-hdr](https://github.com/bkaradzic/bgfx/tree/7a70927d2af7ffcc5cef9c9e8f4c821e31fcb099/examples/09-hdr)，使用其全屏绘制和多通道组织、九次采样亮部提取、纵向 `blur9`、横向 `blur9` 与合成流程。保留 `blur9` 权重 `1 / 0.9 / 0.55 / 0.18 / 0.1` 和 `4.46` 归一化；适配为中心对称 3×3 提取核、线性 RGBA16F 中间值、一次最终输出转换及引擎资源生命周期。源码、调整说明和 BSD-2-Clause 许可见 [HDR 来源](../../third_party/notices/bgfx-hdr.md)。
 
 `HdrPostProcessPass` 是渲染私有实现。场景始终以线性 RGBA16F 中间目标完成反射和透明合成：不透明主程序同时保存 IBL 镜面贡献，SSR 输出独立颜色；透明读取冻结场景颜色并写另一个颜色目标，保留不透明深度测试且不写深度。特效与 3D 字体合入之后，Bloom 可选执行亮部提取与双轴模糊，最终统一曝光、Reinhard/ACES 和标准分段 sRGB 编码，UI 随后绘制。
+
+HDR 主视图的第二张颜色附件 `opaque_specular` 是全分辨率 RGBA16F，保存环境镜面反射贡献和权重，供屏幕空间反射合成读取。当前实现即使关闭 SSR 也会绑定和写出这张附件。分析移动 GPU 时要分别看实际绑定的颜色附件数、后续读者、分块绘制时间和附件写回时间；图像的逻辑容量只描述分配大小。对应的实测见[Android 真机不透明绘制基线](../testing.md#android-真机不透明绘制基线)。
 
 HDR 指场景内部保留高于 1 的线性亮度，最终交换链和截图仍输出 SDR，没有 HDR 显示器色域或输出编码。曝光由已有参数显式控制，未引入上游的亮度测量、平均亮度贴图或自动曝光；Bloom 阈值在曝光前应用。清屏 RGBA8 的 RGB 先按原显示编码解码为线性值，再与场景共同进入最终输出。UI 在 View 200 绘制，不进入场景 HDR 目标，不受场景曝光、色调映射或 Bloom 影响。
 
