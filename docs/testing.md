@@ -91,6 +91,8 @@ ctest --preset windows-static-release -R '^engine\.render_submission$' -N
 
 其他平台使用对应 Release 预设。Debug 只编译，已移除默认 Debug 测试预设；只有用户明确要求时才直接指定 Debug 构建目录运行测试。GPU 用例仍须配置 `ENGINE_ENABLE_GPU_TESTS=ON`，需要真实桌面与图形设备，不以 Noop/headless 结果替代画面验收。
 
+Linux 的 `engine.vulkan_pipeline_cache` 复用实窗场景，在独立临时目录里跨进程检查首次写入、再次启动复用和损坏后重建。此项验证需要能导出有效管线编译数据的 Vulkan 驱动。已有 Android 缓存可复制到本机，运行 `python3 tests/runtime/render/vulkan_pipeline_cache_test.py --inspect <vulkan-pso-v1>` 只读检查条目长度、设备身份和完整性。
+
 全量构建/运行仅用于明确要求的完整验收，不是日常流程：
 
 ```powershell

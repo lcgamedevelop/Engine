@@ -12,6 +12,7 @@
 #include "plugins/runtime/resource_graph/resource_graph_system.hpp"
 #endif
 
+#include "runtime/app/app.hpp"
 #include "runtime/app/runtime_host.hpp"
 #include "runtime/engine.hpp"
 #include "runtime/engine_config.hpp"
@@ -59,6 +60,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace
@@ -4844,7 +4846,7 @@ bool test_script_runtime_factory(const engine::EngineConfig& config,
 
 } // namespace
 
-int main(int, char**)
+int main(int argc, char** argv)
 {
     engine::RuntimeSettings settings;
     if (!test_support::load_runtime_settings(settings))
@@ -4855,6 +4857,22 @@ int main(int, char**)
     config.window_title = "Engine GPU integration test";
     config.width = 640;
     config.height = 360;
+
+    if (argc == 3 && std::string_view(argv[1]) == "--pipeline-cache-scene")
+    {
+        const auto root = engine::PathUtils::from_utf8(argv[2]);
+        engine::AppConfig app;
+        app.application_name = "pipeline-cache-test";
+        app.persistent_data_path = root / "data";
+        app.cache_path = root / "cache";
+        if (!engine::App::initialize(app))
+        {
+            return 1;
+        }
+        const bool rendered = test_scene_renderer(config);
+        engine::App::shutdown();
+        return rendered ? 0 : 1;
+    }
 
     const bool windows_passed = test_window_and_renderer(config);
     const bool scene_passed = windows_passed && test_scene_renderer(config);

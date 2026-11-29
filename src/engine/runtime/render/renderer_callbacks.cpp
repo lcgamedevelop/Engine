@@ -267,6 +267,7 @@ std::uint32_t RenderSystem::RendererCallbacks::cacheReadSize(std::uint64_t id)
 {
     ENGINE_PROFILE_FUNCTION();
     const std::lock_guard lock(cache_mutex);
+    last_cache_hit = false;
     if (cache_directory.empty())
     {
         return 0;
@@ -283,6 +284,7 @@ bool RenderSystem::RendererCallbacks::cacheRead(std::uint64_t id, void* data, st
 {
     ENGINE_PROFILE_ZONE("Render.readPipelineCache");
     const std::lock_guard lock(cache_mutex);
+    last_cache_hit = false;
     ByteBuffer stored;
     if (cache_directory.empty() || !data || size <= device_header.size() ||
         size > maximum_pipeline_bytes ||
@@ -339,17 +341,16 @@ void RenderSystem::RendererCallbacks::cacheWrite(std::uint64_t id, const void* d
     const auto digest = hash::fnv1a(blob, hash::offset ^ id);
     if (last_cache_hit && id == last_cache_id && digest == last_cache_hash)
     {
+        last_cache_hit = false;
         return;
     }
     ByteBuffer stored(size + sizeof(digest));
     std::memcpy(stored.data(), data, size);
     std::memcpy(stored.data() + size, &digest, sizeof(digest));
     std::string error;
-    if (VirtualFileSystem::write_file(cache_directory / hash::hex(id), stored, error))
+    if (!VirtualFileSystem::write_file(cache_directory / hash::hex(id), stored, error))
     {
-        last_cache_id = id;
-        last_cache_hash = digest;
-        last_cache_hit = true;
+        SDL_LogDebug(SDL_LOG_CATEGORY_RENDER, "Pipeline cache write failed: %s", error.c_str());
     }
 }
 
