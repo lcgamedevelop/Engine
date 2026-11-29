@@ -268,8 +268,31 @@ bool PreparedTexture::describe(ResourceLoader* loader, ResourceHandle source,
     return true;
 }
 
-std::size_t PreparedTexture::batch_size(std::size_t available) const noexcept
+std::size_t PreparedTexture::batch_size(std::size_t available) noexcept
 {
+    initial_image = false;
+    if (mip == 0 && face == 0 && byte_offset == 0 && !data->cube_map && data->array_layers == 1 &&
+        data->encoding == schema::TextureEncoding::native)
+    {
+        // bgfx's raw single-layer 2D initializer takes one tightly packed, mip-major chain.
+        std::size_t total = 0;
+        for (std::size_t mip_index = 0; mip_index < data->subresources.size(); ++mip_index)
+        {
+            const auto& level = data->subresources[mip_index];
+            if (level.mip() != mip_index || level.offset() != total ||
+                level.size() > available - total)
+            {
+                break;
+            }
+            total += level.size();
+            if (level.mip() + 1 == data->mip_count)
+            {
+                initial_image = true;
+                return total;
+            }
+        }
+    }
+
     constexpr std::size_t max_batch_bytes = 64 * 1024;
     const auto limit = std::min(available, max_batch_bytes);
     if (data->encoding != schema::TextureEncoding::native || byte_offset != 0 || bytes >= limit ||
@@ -302,7 +325,20 @@ bool PreparedTexture::prepare(std::size_t total_bytes)
         return false;
     }
     pixels.resize(total_bytes);
-    if (data->encoding == schema::TextureEncoding::native)
+    if (initial_image)
+    {
+        if (!texture_storage::read_native(*data, 0, data_bytes))
+        {
+            return false;
+        }
+        // bgfx reserves this raw data prefix for video decoder initialization.
+        // Use ordinary mip updates when genuine texture bytes happen to share the prefix.
+        if (data_bytes.size() >= 4 && std::memcmp(data_bytes.data(), "VDI", 4) == 0)
+        {
+            initial_image = false;
+        }
+    }
+    else if (data->encoding == schema::TextureEncoding::native)
     {
         TextureRegion range = *this;
         std::span<std::uint8_t> remaining(data_bytes);
@@ -351,7 +387,7 @@ bool PreparedTexture::prepare(std::size_t total_bytes)
     return true;
 }
 
-bool GpuTexture::create(const PreparedTexture& prepared, GpuMemoryTracker* tracker,
+bool GpuTexture::create(PreparedTexture& prepared, GpuMemoryTracker* tracker,
                         SceneScopeId scope, std::uint64_t scene)
 {
     ENGINE_PROFILE_FUNCTION();
@@ -364,6 +400,21 @@ bool GpuTexture::create(const PreparedTexture& prepared, GpuMemoryTracker* track
     {
         return false;
     }
+    const bgfx::Memory* initial = nullptr;
+    if (prepared.initial_image)
+    {
+        // Transfer the worker buffer to bgfx; the render thread can consume it after this step.
+        auto owner = std::make_unique<TextureStagingPixels>(std::move(prepared.pixels));
+        initial = bgfx::makeRef(owner->bytes.data(), static_cast<std::uint32_t>(owner->bytes.size()),
+                                [](void*, void* storage)
+                                { delete static_cast<TextureStagingPixels*>(storage); }, owner.get());
+        if (!initial)
+        {
+            return false;
+        }
+        owner.release();
+        prepared.view = {};
+    }
     handle =
         data->cube_map
             ? bgfx::createTextureCube(static_cast<std::uint16_t>(data->width), data->mip_count > 1,
@@ -371,7 +422,7 @@ bool GpuTexture::create(const PreparedTexture& prepared, GpuMemoryTracker* track
             : bgfx::createTexture2D(static_cast<std::uint16_t>(data->width),
                                     static_cast<std::uint16_t>(data->height), data->mip_count > 1,
                                     static_cast<std::uint16_t>(data->array_layers), prepared.format,
-                                    prepared.flags);
+                                    prepared.flags, initial);
     if (!bgfx::isValid(handle))
     {
         release();

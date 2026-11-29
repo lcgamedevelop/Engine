@@ -440,6 +440,32 @@ bool native_array_layers(editor::AssetPipelineSystem& pipeline, const Fixture& f
         }
         ++layer;
     }
+    // Each array input is also a complete single-layer native mip chain.
+    schema::TextureDataT image;
+    const auto* image_entry = entry(pipeline, "icons/one.png");
+    if (!image_entry || !texture(fixture, image_entry->guid, image))
+    {
+        return false;
+    }
+    render_detail::PreparedTexture initial;
+    initial.data = &image;
+    initial.format = bgfx::TextureFormat::ETC2A;
+    initial.bytes = render_detail::texture_region_bytes(initial, 0, SIZE_MAX);
+    const auto image_bytes = image.data.size();
+    if (!expect(initial.batch_size(image_bytes - 1) < image_bytes && !initial.initial_image &&
+                    initial.batch_size(image_bytes) == image_bytes && initial.initial_image &&
+                    initial.prepare(image_bytes) && initial.pixels.bytes == image.data,
+                "a complete image fits exactly in both budgets and preserves every mip"))
+    {
+        return false;
+    }
+    std::memcpy(image.data.data(), "VDI", 4);
+    if (!expect(initial.batch_size(image_bytes) == image_bytes && initial.prepare(image_bytes) &&
+                    !initial.initial_image && initial.pixels.bytes == image.data,
+                "raw texels matching a reserved bgfx prefix retain the individual upload path"))
+    {
+        return false;
+    }
     // The packed array stores each layer contiguously. GPU uploads iterate layers within each mip.
     render_detail::PreparedTexture batch;
     batch.data = &array;

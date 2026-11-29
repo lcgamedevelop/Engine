@@ -892,57 +892,73 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
             {
                 break;
             }
+            const auto remaining = config_.upload_bytes_per_step - uploaded;
+            if (work.part.initial_image && work.reserved_bytes > remaining)
+            {
+                ++item;
+                continue;
+            }
             auto [texture, inserted] = resources.textures.try_emplace(item->first);
             if (inserted && !texture->second.create(work.part, gpu_memory_.get(), creation_scope,
                                                      creation_scene))
             {
                 return fail("Cannot create GPU texture");
             }
-            const auto remaining = config_.upload_bytes_per_step - uploaded;
-            const auto bytes = render_detail::texture_region_bytes(
-                work.part, work.part.byte_offset + work.uploaded,
-                std::min<std::uint64_t>(remaining, work.part.bytes - work.uploaded));
-            if (!bytes)
+            if (work.part.initial_image)
             {
-                if (!uploaded)
+                ++items;
+                uploaded += work.reserved_bytes;
+                state.uploaded_bytes[item->first] += work.reserved_bytes;
+                state.decoded_blocks[item->first] += work.part.data->mip_count;
+                work.mip = work.part.data->mip_count;
+            }
+            else
+            {
+                const auto bytes = render_detail::texture_region_bytes(
+                    work.part, work.part.byte_offset + work.uploaded,
+                    std::min<std::uint64_t>(remaining, work.part.bytes - work.uploaded));
+                if (!bytes)
                 {
-                    return fail("Upload budget is smaller than one texture block");
+                    if (!uploaded)
+                    {
+                        return fail("Upload budget is smaller than one texture block");
+                    }
+                    break;
                 }
-                break;
+                render_detail::PreparedTexture part;
+                part.data = work.part.data;
+                part.format = work.part.format;
+                part.mip = work.part.mip;
+                part.face = work.part.face;
+                part.byte_offset = work.part.byte_offset + work.uploaded;
+                part.bytes = bytes;
+                part.view = work.part.view.subspan(work.batch_offset + work.uploaded, bytes);
+                if (!texture->second.upload(part))
+                {
+                    return fail("Cannot upload prepared texture range");
+                }
+                ++items;
+                uploaded += bytes;
+                state.uploaded_bytes[item->first] += bytes;
+                work.uploaded += bytes;
+                if (work.uploaded != work.part.bytes)
+                {
+                    ++item;
+                    continue;
+                }
+                ++state.decoded_blocks[item->first];
+                work.uploaded = 0;
+                work.batch_offset += work.part.bytes;
+                work.part.advance();
+                if (work.batch_offset < work.reserved_bytes)
+                {
+                    // Each mip/face still consumes one upload item and observes the step budget.
+                    continue;
+                }
+                work.mip = work.part.mip;
+                work.face = work.part.face;
+                work.byte_offset = work.part.byte_offset;
             }
-            render_detail::PreparedTexture part;
-            part.data = work.part.data;
-            part.format = work.part.format;
-            part.mip = work.part.mip;
-            part.face = work.part.face;
-            part.byte_offset = work.part.byte_offset + work.uploaded;
-            part.bytes = bytes;
-            part.view = work.part.view.subspan(work.batch_offset + work.uploaded, bytes);
-            if (!texture->second.upload(part))
-            {
-                return fail("Cannot upload prepared texture range");
-            }
-            ++items;
-            uploaded += bytes;
-            state.uploaded_bytes[item->first] += bytes;
-            work.uploaded += bytes;
-            if (work.uploaded != work.part.bytes)
-            {
-                ++item;
-                continue;
-            }
-            ++state.decoded_blocks[item->first];
-            work.uploaded = 0;
-            work.batch_offset += work.part.bytes;
-            work.part.advance();
-            if (work.batch_offset < work.reserved_bytes)
-            {
-                // Each mip/face still consumes one upload item and observes the step budget.
-                continue;
-            }
-            work.mip = work.part.mip;
-            work.face = work.part.face;
-            work.byte_offset = work.part.byte_offset;
             const bool complete = work.mip == work.part.data->mip_count;
             state.staging_bytes -= work.reserved_bytes;
             --state.active_jobs;

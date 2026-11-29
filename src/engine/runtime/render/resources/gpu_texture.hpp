@@ -57,13 +57,14 @@ struct PreparedTexture : TextureRegion
 {
     [[nodiscard]] bool describe(ResourceLoader* loader, ResourceHandle source,
                                 const bgfx::Caps& caps, std::size_t max_bytes);
-    // Return the reservation for the first range and any consecutive whole small native levels.
-    [[nodiscard]] std::size_t batch_size(std::size_t available) const noexcept;
+    // Select a complete raw mip chain or a bounded batch of individual upload ranges.
+    [[nodiscard]] std::size_t batch_size(std::size_t available) noexcept;
     // Reads only the retained source; one buffer holds the batch in upload order.
     [[nodiscard]] bool prepare(std::size_t total_bytes);
 
     ResourceReference resource;
     std::uint64_t flags = 0;
+    bool initial_image = false;
     TextureStagingPixels pixels;
     std::span<const std::uint8_t> view;
 };
@@ -80,7 +81,7 @@ struct GpuTexture
     GpuTexture& operator=(GpuTexture&& other) noexcept;
 
     // 调用前释放旧句柄；失败后的部分初始化由 release 或析构清理。
-    [[nodiscard]] bool create(const PreparedTexture& prepared, GpuMemoryTracker* tracker = nullptr,
+    [[nodiscard]] bool create(PreparedTexture& prepared, GpuMemoryTracker* tracker = nullptr,
                               SceneScopeId scope = {}, std::uint64_t scene = 0);
     [[nodiscard]] bool upload(const PreparedTexture& part);
     void release() noexcept;
