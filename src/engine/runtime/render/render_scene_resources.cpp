@@ -436,9 +436,23 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
         state.discover = false;
     }
     auto* loader = world_->resource_loader();
+    // A blocking scope may contain thousands of dirty meshes. Once this scope discovers a
+    // pending texture, leave part of the slice for the decoder queue and completed uploads.
+    const bool overlap_textures = scope_preparing_scene_ && tasks_ &&
+                                  config_.prepare_items_per_step > 1;
+    bool has_pending_texture = false;
+    const auto discovery_budget = [&]
+    {
+        if (!has_pending_texture)
+        {
+            return budget();
+        }
+        return items < (config_.prepare_items_per_step + std::uint64_t{1}) / 2 &&
+               PreparationClock::now() - begin < std::chrono::duration<double>(seconds * 0.5);
+    };
     {
         ENGINE_PROFILE_ZONE("Render.prepareDirtyMeshes");
-        while (budget())
+        while (discovery_budget())
         {
             const auto pending_node =
                 std::find_if(state.dirty_nodes.begin(), state.dirty_nodes.end(), [&](auto id)
@@ -687,6 +701,10 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
             {
                 for (auto* source : mesh->textures)
                 {
+                    if (overlap_textures && !has_pending_texture && state.textures.contains(source))
+                    {
+                        has_pending_texture = true;
+                    }
                     if (std::find(previous_textures.begin(), previous_textures.end(), source) ==
                         previous_textures.end())
                     {
@@ -779,7 +797,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
     }
     {
         ENGINE_PROFILE_ZONE("Render.preparePrograms");
-        while (budget())
+        while (discovery_budget())
         {
             const auto pending_program = std::find_if(
                 state.pending_programs.begin(), state.pending_programs.end(), required_program);
