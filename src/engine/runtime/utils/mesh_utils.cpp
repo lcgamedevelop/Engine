@@ -83,7 +83,6 @@ bool validate_meshlets(const schema::MeshletDataT* data,
     // Meshlet indices address the same vertex array. Reuse membership marks across clusters.
     std::vector<std::uint8_t> vertex_marks(vertices.size(), 0);
     std::uint8_t cluster_mark = 0;
-    std::vector<bool> seen(vertices.size());
     std::size_t next_index = 0;
     for (const auto& cluster : data->meshlets)
     {
@@ -129,10 +128,6 @@ bool validate_meshlets(const schema::MeshletDataT* data,
                     return false;
                 }
             }
-        }
-        for (std::size_t i = 0; i < unique_count; ++i)
-        {
-            seen[unique[i]] = false;
         }
         next_index += cluster.index_count();
     }
