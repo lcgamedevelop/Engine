@@ -666,6 +666,40 @@ bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
     return true;
 }
 
+std::array<float, 3> GpuGeometry::transparent_center(const schema::MeshDataT& mesh,
+                                                     std::size_t submesh)
+{
+    if (transparent_centers_.empty())
+    {
+        transparent_centers_.resize(std::max<std::size_t>(1, mesh.submeshes.size()));
+    }
+    auto& cached = transparent_centers_[submesh];
+    if (!cached)
+    {
+        ENGINE_PROFILE_ZONE("Render.buildTransparentSortCenter");
+        const auto indices = mesh_storage::indices(mesh);
+        const auto first = mesh.submeshes.empty() ? 0U : mesh.submeshes[submesh].first_index();
+        const auto count =
+            mesh.submeshes.empty() ? indices.size() : mesh.submeshes[submesh].index_count();
+        std::array<float, 3> low, high;
+        low.fill(std::numeric_limits<float>::max());
+        high.fill(std::numeric_limits<float>::lowest());
+        for (std::size_t offset = first; offset < first + count; ++offset)
+        {
+            const auto& vertex = mesh.vertices[indices[offset]];
+            const std::array point{vertex.x(), vertex.y(), vertex.z()};
+            for (std::size_t axis = 0; axis < 3; ++axis)
+            {
+                low[axis] = std::min(low[axis], point[axis]);
+                high[axis] = std::max(high[axis], point[axis]);
+            }
+        }
+        cached = std::array{(low[0] + high[0]) * .5F, (low[1] + high[1]) * .5F,
+                            (low[2] + high[2]) * .5F};
+    }
+    return *cached;
+}
+
 bool GpuGeometry::skinning_bounds(std::span<const std::array<float, 16>> palette,
                                   std::array<float, 3>& output_minimum,
                                   std::array<float, 3>& output_maximum) const noexcept
@@ -807,6 +841,7 @@ void GpuGeometry::release() noexcept
     }
     lods_.clear();
     submeshes_.clear();
+    transparent_centers_.clear();
     for (auto* handle : {&vertices, &influences})
     {
         if (bgfx::isValid(*handle))
