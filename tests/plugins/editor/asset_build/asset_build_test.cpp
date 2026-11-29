@@ -561,10 +561,11 @@ bool tests()
     {
         return false;
     }
+    const bool baked_meshes_passed = test_baked_mesh_delivery(builder, fixture);
     builder.shutdown();
     builder.shutdown();
     pipeline.shutdown();
-    return test_baked_mesh_delivery(builder, fixture);
+    return baked_meshes_passed;
 }
 
 bool web_tests()
