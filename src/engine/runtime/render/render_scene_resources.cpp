@@ -563,7 +563,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                         auto* pages = render_detail::meshlet_index_compaction_supported()
                                           ? &resources.static_vertex_pages
                                           : nullptr;
-                        if (!geometry->create(renderer, pages, gpu_memory_.get(), creation_scope,
+                        if (!geometry->create(renderer, pages, resources.static_indices, gpu_memory_.get(), creation_scope,
                                               creation_scene))
                         {
                             return fail("Cannot create GPU geometry");
@@ -1487,7 +1487,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
                         bytes(data->skin) + bytes(data->mesh_to_skeleton) +
                         bytes(data->lightmap_texcoords) + bytes(data->lightmap_texcoords32);
             meshlet_cpu += meshlet_bytes(data->meshlets.get());
-            geometry_gpu += geometry->vertex_buffer_bytes() + geometry->index_buffer_bytes();
+            geometry_gpu += geometry->vertex_buffer_bytes() + geometry->index_buffer_bytes(false);
             const auto gpu_meshlets = [&](const schema::MeshletDataT* value, std::size_t level)
             {
                 ENGINE_PROFILE_FUNCTION_PROBE();
@@ -1506,6 +1506,7 @@ RenderPrepareStatus RenderSystem::prepare_resources(RenderPrepareProgress& outpu
             }
         }
         std::uint64_t vertex_page_bytes = 0;
+        geometry_gpu += resources.static_indices->bytes;
         for (const auto& page : resources.static_vertex_pages)
         {
             if (const auto storage = page.lock())

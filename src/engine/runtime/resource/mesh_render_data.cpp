@@ -2,6 +2,7 @@
 
 #include "runtime/performance/profiling.hpp"
 #include "runtime/resource/mesh_storage.hpp"
+#include "runtime/utils/hash_utils.hpp"
 #include "runtime/utils/mesh_utils.hpp"
 
 #include <algorithm>
@@ -115,6 +116,24 @@ bool bake_static_render_data(const schema::MeshDataT& mesh, schema::MeshStaticRe
     }
     const auto white = mesh.colors.empty();
     const auto stride = static_attribute_stride(white);
+    // Hash canonical index values. Narrow and wide CPU representations of the same
+    // topology are both uploaded with the narrowest supported GPU width.
+    const auto key = [](MeshIndexView indices)
+    {
+        auto result = hash::offset;
+        for (std::size_t i = 0; i < indices.size(); ++i)
+        {
+            const auto value = flatbuffers::EndianScalar(indices[i]);
+            result = hash::fnv1a(std::as_bytes(std::span{&value, 1}), result);
+        }
+        return result;
+    };
+    output.index_keys.reserve(1 + mesh.lods.size());
+    output.index_keys.push_back(key(indices(mesh)));
+    for (const auto& lod : mesh.lods)
+    {
+        output.index_keys.push_back(key(indices(*lod)));
+    }
     output.attributes.resize(packed.size() * stride);
     for (std::size_t i = 0; i < packed.size(); ++i)
     {

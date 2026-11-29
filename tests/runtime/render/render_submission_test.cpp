@@ -6,6 +6,7 @@
 #include "plugins/runtime/resource_graph/resource_graph_system.hpp"
 #include "runtime/engine_config.hpp"
 #include "runtime/performance/profiling.hpp"
+#include "runtime/render/resources/gpu_geometry.hpp"
 #include "runtime/render/gpu_memory.hpp"
 #include "runtime/render/passes/hdr_graph.hpp"
 #include "runtime/render/render_constants.hpp"
@@ -836,6 +837,40 @@ bool cross_mesh_indices(WindowSystem& window, RenderSystem& renderer, WorldSyste
                   "both meshes and every cluster enter the shared submission");
 }
 
+bool shared_static_indices()
+{
+    using render_detail::GpuGeometry;
+    auto pool = std::make_shared<GpuGeometry::StaticIndexPool>();
+    const std::array<std::uint16_t, 3> narrow{0, 1, 2};
+    const std::array<std::uint32_t, 3> wide{0, 1, 2};
+    const std::array<std::uint16_t, 3> reversed{2, 1, 0};
+    GpuGeometry first, second, collision, third;
+    constexpr std::uint64_t same_key = 7;
+    if (!first.create_base_indices({{}, narrow}, pool, same_key) ||
+        !second.create_base_indices({wide, {}}, pool, same_key) ||
+        !collision.create_base_indices({{}, reversed}, pool, same_key) ||
+        !expect(first.index_buffer().idx == second.index_buffer().idx &&
+                    first.index_buffer().idx != collision.index_buffer().idx &&
+                    pool->buffers == 2 && pool->bytes == 16,
+                "equal topology shares the index buffer and a key collision keeps a distinct buffer"))
+    {
+        return false;
+    }
+    first.release();
+    if (!third.create_base_indices({{}, narrow}, pool, same_key) ||
+        !expect(third.index_buffer().idx == second.index_buffer().idx &&
+                    third.index_uses_16_bits(0) && third.index_count() == 3,
+                "remaining geometry supplies the verified topology after its first owner releases"))
+    {
+        return false;
+    }
+    second.release();
+    collision.release();
+    third.release();
+    return expect(pool->entries.empty() && pool->buffers == 0 && pool->bytes == 0,
+                  "last users retire the shared index handles and borrowed source registrations");
+}
+
 int test()
 {
     EngineConfig config;
@@ -874,6 +909,10 @@ int test()
     {
         std::fprintf(stderr, "render submission: device has fewer than 7 instance-data slots\n");
         return 77;
+    }
+    if (!shared_static_indices())
+    {
+        return 1;
     }
     auto* scene = world.create_scene("Submission paths");
     auto camera_node = scene ? scene->create_node("Camera") : Node{};

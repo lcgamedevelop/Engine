@@ -26,26 +26,27 @@ struct StaticVertexSource
 
 namespace
 {
+bool equal_indices(mesh_storage::MeshIndexView left, mesh_storage::MeshIndexView right)
+{
+    if (left.size() != right.size())
+    {
+        return false;
+    }
+    if (!left.narrow.empty())
+    {
+        return right.narrow.empty() ? std::ranges::equal(left.narrow, right.wide)
+                                    : std::ranges::equal(left.narrow, right.narrow);
+    }
+    return right.narrow.empty() ? std::ranges::equal(left.wide, right.wide)
+                                : std::ranges::equal(left.wide, right.narrow);
+}
+
 bool shares_meshlet_indices(const schema::MeshletDataT& meshlets,
                             mesh_storage::MeshIndexView regular)
 {
     ENGINE_PROFILE_FUNCTION_PROBE();
-    if (meshlets.uses_parent_indices)
-    {
-        return true;
-    }
-    const auto view = mesh_storage::meshlet_indices(meshlets, regular);
-    if (view.size() != regular.size())
-    {
-        return false;
-    }
-    if (!view.narrow.empty())
-    {
-        return regular.narrow.empty() ? std::ranges::equal(view.narrow, regular.wide)
-                                      : std::ranges::equal(view.narrow, regular.narrow);
-    }
-    return regular.narrow.empty() ? std::ranges::equal(view.wide, regular.wide)
-                                  : std::ranges::equal(view.wide, regular.narrow);
+    return meshlets.uses_parent_indices ||
+           equal_indices(mesh_storage::meshlet_indices(meshlets, regular), regular);
 }
 
 enum class VertexStorage
@@ -305,9 +306,61 @@ bool GpuGeometry::IndexBuffer::upload(mesh_storage::MeshIndexView source)
     return true;
 }
 
+bool GpuGeometry::IndexBuffer::acquire(mesh_storage::MeshIndexView source,
+                                       const std::shared_ptr<StaticIndexPool>& cache,
+                                       std::uint64_t key)
+{
+    if (!cache)
+    {
+        return upload(source);
+    }
+    const auto [first, last] = cache->entries.equal_range(key);
+    for (auto it = first; it != last; ++it)
+    {
+        const auto& entry = it->second;
+        if (equal_indices(source, entry.source))
+        {
+            handle = entry.handle;
+            index16 = entry.index16;
+            count = static_cast<std::uint32_t>(source.size());
+            bytes = entry.bytes;
+            break;
+        }
+    }
+    if (!bgfx::isValid(handle))
+    {
+        if (!upload(source))
+        {
+            return false;
+        }
+        ++cache->buffers;
+        cache->bytes += bytes;
+    }
+    pool = cache;
+    registration = pool->entries.emplace(key, StaticIndexPool::Entry{source, handle, bytes, index16});
+    return true;
+}
+
 void GpuGeometry::IndexBuffer::release() noexcept
 {
     ENGINE_PROFILE_FUNCTION();
+    if (pool)
+    {
+        const auto key = registration->first;
+        pool->entries.erase(registration);
+        const auto [first, last] = pool->entries.equal_range(key);
+        const bool retained = std::any_of(first, last, [&](const auto& other)
+        {
+            return other.second.handle.idx == handle.idx;
+        });
+        if (retained)
+        {
+            *this = {};
+            return;
+        }
+        --pool->buffers;
+        pool->bytes -= bytes;
+    }
     if (bgfx::isValid(handle))
     {
         bgfx::destroy(handle);
@@ -315,10 +368,11 @@ void GpuGeometry::IndexBuffer::release() noexcept
     *this = {};
 }
 
-bool GpuGeometry::create_base_indices(mesh_storage::MeshIndexView source)
+bool GpuGeometry::create_base_indices(mesh_storage::MeshIndexView source,
+                                      const std::shared_ptr<StaticIndexPool>& pool, std::uint64_t key)
 {
     ENGINE_PROFILE_FUNCTION();
-    return !bgfx::isValid(indices_.handle) && indices_.upload(source);
+    return !bgfx::isValid(indices_.handle) && indices_.acquire(source, pool, key);
 }
 
 bgfx::VertexLayout GpuGeometry::vertex_layout()
@@ -412,6 +466,7 @@ bool GpuGeometry::store_vertices(VertexPages& pages, const StaticVertexSource& s
 }
 
 bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
+                         const std::shared_ptr<StaticIndexPool>& index_pool,
                          GpuMemoryTracker* tracker, SceneScopeId scope, std::uint64_t scene)
 {
     ENGINE_PROFILE_ZONE("Render.geometryCreate");
@@ -453,6 +508,8 @@ bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
             return false;
         }
     }
+    const auto pool = baked && baked->index_keys.size() == data->lods.size() + 1
+                          ? index_pool : nullptr;
     const StaticVertexSource source{*data, packed, baked};
     const auto storage = !data->skin.empty()    ? VertexStorage::aligned
                          : data->colors.empty() ? VertexStorage::static_white
@@ -563,7 +620,8 @@ bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
                 copy_vertex_data(source, storage, stride, attribute_offset), layout,
                 BGFX_BUFFER_COMPUTE_READ);
         }
-        if (!vertices_ready() || !create_base_indices(mesh_storage::indices(*data)))
+        if (!vertices_ready() || !create_base_indices(mesh_storage::indices(*data), pool,
+                                                    pool ? baked->index_keys.front() : 0))
         {
             release();
             return false;
@@ -574,7 +632,8 @@ bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
     {
         Lod lod;
         lod.submeshes = level->submeshes;
-        if (!lod.indices.upload(mesh_storage::indices(*level)))
+        if (!lod.indices.acquire(mesh_storage::indices(*level), pool,
+                                 pool ? baked->index_keys[lods_.size() + 1] : 0))
         {
             release();
             return false;
@@ -598,7 +657,7 @@ bool GpuGeometry::create(const MeshRenderer& renderer, VertexPages* pages,
             page_ ? (page_->byte_size() / StaticVertexPage::capacity) * vertex_count
                   : vertex_buffer_bytes();
         entry.logical_bytes =
-            geometry_vertex_bytes + index_buffer_bytes() + skin.size() * sizeof(skin[0]);
+            geometry_vertex_bytes + index_buffer_bytes(true) + skin.size() * sizeof(skin[0]);
         entry.shared_backing_id = page_ ? page_->memory.id() : 0;
         memory_.track(tracker, std::move(entry));
     }
@@ -671,9 +730,10 @@ std::uint32_t GpuGeometry::resource_count() const noexcept
             bgfx::isValid(buffers.indices.handle) + bgfx::isValid(buffers.debug_offsets);
     }
     return meshlet_count + static_cast<std::uint32_t>(bgfx::isValid(vertices)) +
-           static_cast<std::uint32_t>(bgfx::isValid(indices_.handle)) +
+           static_cast<std::uint32_t>(bgfx::isValid(indices_.handle) && !indices_.pool) +
            static_cast<std::uint32_t>(bgfx::isValid(influences)) +
-           static_cast<std::uint32_t>(lods_.size());
+           static_cast<std::uint32_t>(std::ranges::count_if(lods_, [](const Lod& lod)
+           { return !lod.indices.pool; }));
 }
 
 const GpuGeometry::IndexBuffer* GpuGeometry::index_storage(std::size_t level) const noexcept
@@ -703,13 +763,13 @@ bool GpuGeometry::index_uses_16_bits(std::size_t level, bool meshlet) const noex
     return storage && storage->index16;
 }
 
-std::uint64_t GpuGeometry::index_buffer_bytes() const noexcept
+std::uint64_t GpuGeometry::index_buffer_bytes(bool include_shared) const noexcept
 {
     ENGINE_PROFILE_FUNCTION();
-    std::uint64_t bytes = indices_.bytes;
+    std::uint64_t bytes = include_shared || !indices_.pool ? indices_.bytes : 0;
     for (const auto& lod : lods_)
     {
-        bytes += lod.indices.bytes;
+        bytes += include_shared || !lod.indices.pool ? lod.indices.bytes : 0;
     }
     for (const auto& buffers : meshlets_)
     {

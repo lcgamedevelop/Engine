@@ -358,6 +358,7 @@ std::uint32_t RenderSystem::SceneGpuResources::resource_count() const noexcept
             count += geometry->resource_count();
         }
     }
+    count += static_indices->buffers;
     for (const auto& page : static_vertex_pages)
     {
         count += page.expired() ? 0U : 2U;
