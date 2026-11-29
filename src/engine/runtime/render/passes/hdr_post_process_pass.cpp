@@ -269,7 +269,17 @@ bool HdrPostProcessPass::prepare(std::uint16_t width, std::uint16_t height, bool
         }
         if (bgfx::isValid(color_) && bgfx::isValid(depth_) && bgfx::isValid(scene_color()))
         {
-            // Keep the shader's second output bound. Only SSR consumes its full precision.
+            // Vulkan discards fragment outputs without a matching color attachment.
+            if (!ssr_enabled && caps->rendererType == bgfx::RendererType::Vulkan)
+            {
+                std::array<bgfx::Attachment, 2> attachments{};
+                attachments[0].init(color_, bgfx::Access::Write, 0, 1, 0, BGFX_ATTACHMENT_NONE);
+                attachments[1].init(depth_, bgfx::Access::Write, 0, 1, 0, BGFX_ATTACHMENT_NONE);
+                if (bgfx::isFrameBufferValid(2, attachments.data()))
+                {
+                    framebuffer_ = bgfx::createFrameBuffer(2, attachments.data(), false);
+                }
+            }
             const auto make_opaque_target =
                 [&](bgfx::TextureFormat::Enum format, std::uint64_t flags)
             {
@@ -296,7 +306,7 @@ bool HdrPostProcessPass::prepare(std::uint16_t width, std::uint16_t height, bool
                 }
             };
             const auto write_only = render_target_flags(samples) | BGFX_TEXTURE_RT_WRITE_ONLY;
-            if (!ssr_enabled &&
+            if (!bgfx::isValid(framebuffer_) && !ssr_enabled &&
                 (caps->formats[bgfx::TextureFormat::R8] &
                  render_target_sample_capability(samples)) != 0 &&
                 bgfx::isTextureValid(0, false, 1, bgfx::TextureFormat::R8, write_only))
@@ -393,9 +403,10 @@ void HdrPostProcessPass::begin_scene(std::uint32_t clear_color, bool depth_prepa
     bgfx::setViewName(main_view, "Opaque scene and environment specular");
     bgfx::setViewFrameBuffer(main_view, framebuffer_);
     bgfx::setViewRect(main_view, 0, 0, width_, height_);
+    const bool has_specular = bgfx::isValid(specular_);
     const auto clear_flags = BGFX_CLEAR_COLOR | (depth_prepared ? 0 : BGFX_CLEAR_DEPTH) |
-                             (ssr_enabled_ ? 0 : BGFX_CLEAR_DISCARD_COLOR_1);
-    bgfx::setViewClear(main_view, clear_flags, 1.0F, 0, clear_palette, 1);
+                             (has_specular && !ssr_enabled_ ? BGFX_CLEAR_DISCARD_COLOR_1 : 0);
+    bgfx::setViewClear(main_view, clear_flags, 1.0F, 0, clear_palette, has_specular ? 1 : 0xff);
     bgfx::touch(main_view);
 }
 
