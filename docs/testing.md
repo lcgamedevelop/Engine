@@ -272,6 +272,12 @@ Release 回归覆盖渲染图依赖、HDR 和透明、实窗、天空及材质�
 
 同一全效果外景另用资源完全相同的两版 APK 对照普通帧直写交换链。固定、移动镜头各采集 60 秒实际呈现时间，固定镜头从 42.81 变为 41.60 FPS，移动镜头从 31.17 变为 31.38 FPS，对应 P95 帧间隔从 34.60、50.68 ms 变为 35.04、50.39 ms。Mac M1 Max 在 1920×1080 下分别对照纯场景和带 HUD 的实际窗口，两组 RGB 差异均为零。[渲染输出契约](runtime/class-diagrams/render-graph.md)
 
+### Android 网格存储与资源准备
+
+`editor.asset_build` 和 `resource.codecs` 检查网格存储的平台覆盖、独立 Zstd 帧、原始数据回退和损坏帧拒绝。`editor.texture_pipeline` 核对批量准备后的 mip 与数组层字节。`engine.window_render` 和 `engine.render_submission` 在 Mac Metal 实窗覆盖增量准备、范围切换以及绘制结果。[资源构建设置](plugins/editor/resource-build.md) · [准备预算](runtime/class-diagrams/large-scene-preparation.md)
+
+在 2560×1440 Android 14 arm64 Vulkan 模拟器上，全效果 Bistro 外景按基线、网格压缩、小 mip 合批、材质就绪通知正序和逆序各启动一次。每次强停进程，保留系统文件缓存。到玩法就绪的两次均值依次为 10.127、9.374、7.330、7.116 秒，APK 从 408.79 MiB 降到 384.38 MiB。最终包的 2,717 个网格解压后逐字节一致，其余 534 项资源也逐字节一致。总览、庭院和灯泡近景 11,059,200 个像素的 RGB 差异为零。各阶段原始数据、启动期内存和屏幕实测在工作记录根目录的 `records/performance/experiments/render-lab/startup-resource-loading/20261129-bistro/`。
+
 ### 3D 区域图集
 
 Release 的 `editor.texture_pipeline` 验证目录绑定、成员增删、数组各层的原生 mip 数据和材质运行依赖。`resource.codecs` 验证页类型及层号边界。Mac Metal 的 `engine.atmosphere_hex` 对照独立发光贴图与数组层，普通 PBR 与六边形平铺输出的 HDR 分量逐项一致，切换至另一层后两者有可测的差异。[图集使用说明](editor/texture-atlas.md)

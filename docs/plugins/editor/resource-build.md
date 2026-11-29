@@ -74,7 +74,7 @@ texture_storage = "zstd"
 
 各资源沿用自己的 GUID。多个材质需要共享同一纹理时，应在源材质的对应槽中引用同一 GUID。内容相同但 GUID 不同的纹理仍是独立资源，构建器按引用收集。
 
-Android 构建 APK 时，打包器检查独立 `gen/<GUID>` 原生纹理。已含 Zstd 块且对整个资源实体再做 Deflate 的节省不超过 1% 时，Gradle 将该条目按 ZIP STORE 写入签名前的包。合并包及其余条目沿用 Android 打包器的压缩选择。判定结果随已发布的资源目录更新，也用于生成 Play Bundle 的压缩规则。
+Android 构建 APK 时，打包器按内容检查独立的 `gen/<GUID>` 条目。单帧 Zstd 网格直接以 ZIP STORE 写入签名前的包。对于含 Zstd 块的原生纹理，当对整个实体再做 Deflate 的节省不超过 1% 时也使用 ZIP STORE。合并包及其余条目沿用 Android 打包器的压缩选择。判定结果随已发布的资源目录更新，也用于生成 Play Bundle 的压缩规则。
 
 ## 两种依赖
 
