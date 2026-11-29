@@ -53,6 +53,10 @@ public:
     [[nodiscard]] bool draw_pages(const RenderFrameData& frame, std::span<const VsmPageDraw> pages,
                                   const VsmPageTarget& target);
     [[nodiscard]] bgfx::TextureHandle texture() const noexcept;
+    [[nodiscard]] std::uint64_t main_depth_revision() const noexcept
+    {
+        return main_depth_revision_;
+    }
     [[nodiscard]] std::uint64_t local_depth_revision() const noexcept;
     [[nodiscard]] std::uint32_t resource_count() const noexcept;
     void release() noexcept;
@@ -133,6 +137,7 @@ private:
     bgfx::UniformHandle alpha_sampler_ = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle uv_transform_ = BGFX_INVALID_HANDLE;
     std::uint16_t resolution_ = 0;
+    std::uint64_t main_depth_revision_ = 0;
     std::uint64_t local_depth_revision_ = 0;
     std::vector<bgfx::ViewId> attached_views_;
     std::uint32_t last_skipped_lights_ = 0;

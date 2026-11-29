@@ -38,6 +38,11 @@ public:
     }
     [[nodiscard]] bool begin_opaque_depth(const float* view, const float* projection);
     // clear_color 沿用显示空间 RGBA8 语义，解码为线性值后参与统一曝光和色调映射。
+    [[nodiscard]] bool isolate_opaque_depth(bool enabled);
+    [[nodiscard]] std::uint64_t allocation_revision() const noexcept
+    {
+        return allocation_revision_;
+    }
     void begin_scene(std::uint32_t clear_color, bool depth_prepared);
     [[nodiscard]] bgfx::FrameBufferHandle scene_framebuffer() const noexcept;
     [[nodiscard]] bgfx::TextureHandle opaque_color() const noexcept
@@ -79,6 +84,10 @@ private:
     bgfx::UniformHandle output_ = BGFX_INVALID_HANDLE;
     bgfx::VertexBufferHandle fullscreen_ = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle black_ = BGFX_INVALID_HANDLE;
+    std::uint64_t allocation_revision_ = 0;
+    bool isolated_depth_ = false;
+    bgfx::TextureHandle transparent_depth_ = BGFX_INVALID_HANDLE;
+    bgfx::FrameBufferHandle isolated_framebuffer_ = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle color_ = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle specular_ = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle final_color_ = BGFX_INVALID_HANDLE;

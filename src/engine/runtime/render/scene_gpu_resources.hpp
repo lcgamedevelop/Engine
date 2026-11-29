@@ -194,6 +194,9 @@ struct RenderSystem::SceneGpuResources
         std::vector<std::uint64_t> description;
         std::size_t stage = 0;
         bool ibl_dirty = true;
+        std::vector<std::uint64_t> opaque_candidate, opaque_previous;
+        std::optional<EnvironmentSettings> opaque_environment;
+        bool opaque_valid = false;
     };
     std::map<std::uint64_t, std::unique_ptr<PassTargets>> pass_targets;
     PassTargets* selected_targets = nullptr;

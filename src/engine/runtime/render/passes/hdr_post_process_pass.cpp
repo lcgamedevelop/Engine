@@ -413,7 +413,40 @@ void HdrPostProcessPass::begin_scene(std::uint32_t clear_color, bool depth_prepa
 bgfx::FrameBufferHandle HdrPostProcessPass::scene_framebuffer() const noexcept
 {
     ENGINE_PROFILE_FUNCTION();
-    return final_framebuffer_;
+    return isolated_depth_ ? isolated_framebuffer_ : final_framebuffer_;
+}
+
+bool HdrPostProcessPass::isolate_opaque_depth(bool enabled)
+{
+    isolated_depth_ = false;
+    if (!enabled || samples_ != 1 || ssr_enabled_ || !bgfx::isValid(depth_))
+    {
+        return false;
+    }
+    if (!bgfx::isValid(isolated_framebuffer_))
+    {
+        constexpr auto flags = BGFX_TEXTURE_RT | BGFX_TEXTURE_BLIT_DST | BGFX_TEXTURE_RT_WRITE_ONLY;
+        constexpr auto format = bgfx::TextureFormat::D32F;
+        if (!bgfx::isTextureValid(0, false, 1, format, flags))
+        {
+            return false;
+        }
+        transparent_depth_ = bgfx::createTexture2D(width_, height_, false, 1, format, flags);
+        if (!bgfx::isValid(transparent_depth_))
+        {
+            return false;
+        }
+        const std::array attachments = {scene_color(), transparent_depth_};
+        isolated_framebuffer_ = bgfx::createFrameBuffer(2, attachments.data(), false);
+        if (!bgfx::isValid(isolated_framebuffer_))
+        {
+            bgfx::destroy(transparent_depth_);
+            transparent_depth_ = BGFX_INVALID_HANDLE;
+            return false;
+        }
+    }
+    isolated_depth_ = true;
+    return true;
 }
 
 void HdrPostProcessPass::begin_transparency(bgfx::TextureHandle frozen_scene, const float* view,
@@ -425,6 +458,11 @@ void HdrPostProcessPass::begin_transparency(bgfx::TextureHandle frozen_scene, co
     {
         // A previous multisampled frame may have attached this view to its old target.
         bgfx::setViewFrameBuffer(scene_copy_view, BGFX_INVALID_HANDLE);
+        if (isolated_depth_)
+        {
+            bgfx::blit(scene_copy_view, bgfx::TextureRegion{.handle = transparent_depth_},
+                       bgfx::TextureRegion{.handle = depth_});
+        }
         bgfx::blit(scene_copy_view, bgfx::TextureRegion{.handle = scene_color()},
                    bgfx::TextureRegion{.handle = frozen_scene});
     }
@@ -444,7 +482,7 @@ void HdrPostProcessPass::begin_transparency(bgfx::TextureHandle frozen_scene, co
         bgfx::submit(scene_copy_view, programs_[3]);
     }
     bgfx::setViewName(transparent_view, "Sorted transparent surfaces");
-    bgfx::setViewFrameBuffer(transparent_view, final_framebuffer_);
+    bgfx::setViewFrameBuffer(transparent_view, scene_framebuffer());
     bgfx::setViewRect(transparent_view, 0, 0, width_, height_);
     bgfx::setViewClear(transparent_view, BGFX_CLEAR_NONE);
     bgfx::setViewTransform(transparent_view, view, projection);
@@ -574,6 +612,8 @@ std::uint32_t HdrPostProcessPass::resource_count() const noexcept
                           static_cast<std::uint32_t>(bgfx::isValid(specular_)) +
                           static_cast<std::uint32_t>(bgfx::isValid(final_color_)) +
                           static_cast<std::uint32_t>(bgfx::isValid(final_framebuffer_)) +
+                          static_cast<std::uint32_t>(bgfx::isValid(transparent_depth_)) +
+                          static_cast<std::uint32_t>(bgfx::isValid(isolated_framebuffer_)) +
                           static_cast<std::uint32_t>(bgfx::isValid(depth_)) +
                           static_cast<std::uint32_t>(bgfx::isValid(depth_framebuffer_)) +
                           static_cast<std::uint32_t>(bgfx::isValid(framebuffer_));
@@ -622,6 +662,15 @@ void HdrPostProcessPass::release_targets() noexcept
 {
     ENGINE_PROFILE_FUNCTION();
     release_bloom();
+    ++allocation_revision_;
+    isolated_depth_ = false;
+    if (bgfx::isValid(isolated_framebuffer_))
+    {
+        bgfx::destroy(isolated_framebuffer_);
+        bgfx::destroy(transparent_depth_);
+        isolated_framebuffer_ = BGFX_INVALID_HANDLE;
+        transparent_depth_ = BGFX_INVALID_HANDLE;
+    }
     if (bgfx::isValid(depth_framebuffer_))
     {
         bgfx::setViewFrameBuffer(opaque_depth_view, BGFX_INVALID_HANDLE);

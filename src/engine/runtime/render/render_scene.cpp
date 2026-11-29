@@ -30,6 +30,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <bx/math.h>
 #include <cmath>
 #include <span>
@@ -391,6 +392,123 @@ bool RenderSystem::draw_scene(Camera view_camera, const RenderSettings& renderin
             : 0;
     const bool reuse_surface = surface.has_surface(surface_revision);
     ENGINE_PROFILE_PLOT("Render.surfaceReused", static_cast<std::int64_t>(reuse_surface));
+    auto& targets = resources.targets();
+    auto& candidate = targets.opaque_candidate;
+    candidate.clear();
+    bool eligible =
+        cache_ao_depth && surface_revision != 0 && draw.single_sun && draw.rvt == nullptr &&
+        !draw.reflection && !bgfx::isValid(draw.vsm.atlas) && !preparation_key.mirrors[0] &&
+        !preparation_key.mirrors[1] && config_.msaa_samples == 1 &&
+        bgfx::getRendererType() == bgfx::RendererType::Vulkan && preparation_ &&
+        preparation_->status == RenderPrepareStatus::ready && resources.frame_complete &&
+        std::none_of(debug_requests_.begin(), debug_requests_.end(),
+                     [](bool active) { return active; });
+    if (eligible)
+    {
+        // This subset consumes no transient instance buffers, lightmaps, probes, deformed
+        // attributes, virtual textures, or project-provided (possibly time-dependent) programs.
+        for (const auto& batch : list.batches)
+        {
+            if (batch.items.size() != 1)
+            {
+                eligible = false;
+                break;
+            }
+        }
+    }
+    const auto append = [&](std::span<const float> values)
+    {
+        for (float value : values)
+        {
+            candidate.push_back(std::bit_cast<std::uint32_t>(value));
+        }
+    };
+    if (eligible)
+    {
+        for (const auto& item : list.opaque)
+        {
+            const auto& mesh = resources.frame_data.meshes[item.mesh];
+            const auto& material = mesh.gpu->materials[item.slot];
+            if (!material.pbr_opaque || !bgfx::isValid(material.program->single_sun_program) ||
+                item.has_lightmap || item.has_probe || mesh.plane ||
+                bgfx::isValid(mesh.gpu->deformed_vertices))
+            {
+                eligible = false;
+                break;
+            }
+            append(mesh.normal);
+            candidate.insert(candidate.end(), {material.program->single_sun_program.idx,
+                                               material.program->instanced_single_sun_program.idx});
+        }
+    }
+    if (eligible)
+    {
+        const auto& s = rendering;
+        candidate.insert(
+            candidate.end(),
+            {surface_revision, hdr.allocation_revision(), preparation_->generation,
+             targets.ibl_generation, targets.shadow.main_depth_revision(),
+             static_cast<std::uint64_t>(settings.projection), draw.shadow_light,
+             draw.shadow->tile_size, s.clear_color, static_cast<std::uint64_t>(s.fog_mode),
+             s.ambient_tricolor, s.ibl_enabled, s.hdr_enabled, s.atmosphere_sun_valid,
+             std::bit_cast<std::uint64_t>(origin.x()), std::bit_cast<std::uint64_t>(origin.y()),
+             std::bit_cast<std::uint64_t>(origin.z())});
+        append({draw.world, 16});
+        append(draw.sun_light[0]);
+        append(draw.sun_light[1]);
+        append(s.ambient_color);
+        append(s.ambient_sky_color);
+        append(s.ambient_equator_color);
+        append(s.ambient_ground_color);
+        append(s.fog_color);
+        append(s.atmosphere_sun_direction);
+        append(s.atmosphere_sun_radiance);
+        append(std::array{s.ambient_intensity, s.ibl_intensity, s.fog_start, s.fog_end,
+                          s.fog_density, s.ao_strength, s.ao_radius, s.ao_power, s.ao_fade_start,
+                          s.ao_fade_end, draw.shadow_bias, draw.inverse_shadow_size, draw.near_clip,
+                          settings.near_clip, settings.far_clip});
+        for (const auto& matrix : shadow.matrices)
+        {
+            append(matrix);
+        }
+        for (const auto& rect : shadow.rectangles)
+        {
+            append(rect);
+        }
+        append(shadow.splits);
+        append(shadow.parameters);
+        append(shadow.view);
+        for (const auto* texture : targets.ibl_textures)
+        {
+            if (!texture)
+            {
+                candidate.push_back(0);
+                continue;
+            }
+            const auto ref = texture->resource.handle();
+            candidate.insert(candidate.end(),
+                             {1, ref.owner, ref.id, ref.generation, texture->handle.idx});
+        }
+    }
+    const bool stable = eligible && targets.opaque_environment &&
+                        rendering.atmosphere == *targets.opaque_environment &&
+                        candidate == targets.opaque_previous &&
+                        (shadow.tile_size == 0 || shadow.directional_depth_reused);
+    const bool isolated = hdr.isolate_opaque_depth(stable);
+    const bool reuse_opaque = isolated && targets.opaque_valid;
+    targets.opaque_valid = false;
+    if (eligible && !stable)
+    {
+        targets.opaque_previous.swap(candidate);
+        targets.opaque_environment = rendering.atmosphere;
+    }
+    if (!eligible)
+    {
+        targets.opaque_previous.clear();
+        targets.opaque_environment.reset();
+    }
+    ENGINE_PROFILE_PLOT("Render.opaqueReused", static_cast<std::int64_t>(reuse_opaque));
+    draw.ambient_occlusion = rendering.ao_enabled;
     const render_detail::SceneGraphKey key{draw.surface_writes_depth,
                                            reuse_surface,
                                            rendering.ssr_enabled,
@@ -401,7 +519,8 @@ bool RenderSystem::draw_scene(Camera view_camera, const RenderSettings& renderin
                                            !extensions_.empty(),
                                            hdr_capture_status_ == SceneCaptureStatus::pending &&
                                                !resources.hdr_capture_pending,
-                                           preparation_key.mirrors};
+                                           preparation_key.mirrors,
+                                           reuse_opaque};
     if (resources.main_scene_key != key || !resources.main_scene_plan.begin_cached_frame())
     {
         if (!render_detail::compile_main_scene(resources.main_scene_plan, key, error))
@@ -599,6 +718,7 @@ bool RenderSystem::draw_scene(Camera view_camera, const RenderSettings& renderin
     {
         return false;
     }
+    targets.opaque_valid = isolated;
     surface.publish_surface(surface_revision);
     return true;
 }

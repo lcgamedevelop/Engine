@@ -147,6 +147,7 @@ std::uint64_t ShadowPass::local_depth_revision() const noexcept
 void ShadowPass::release() noexcept
 {
     ENGINE_PROFILE_FUNCTION();
+    ++main_depth_revision_;
     ++local_depth_revision_;
     release_solid_batches();
     if (bgfx::isValid(framebuffer_))
@@ -743,6 +744,9 @@ bool ShadowPass::draw(const RenderFrameData& frame_data, const RenderSettings& s
         solid_inputs_seen_ = true;
     }
     // A failed partial encode also invalidates reductions derived from the old local depth.
+    const auto directional_mask = (std::uint32_t{1} << cascade_count) - 1;
+    frame.directional_depth_reused = cacheable && (reused & directional_mask) == directional_mask;
+    main_depth_revision_ += dirty_count != 0;
     local_depth_revision_ += dirty_local_pages;
     if (!encode_pages(frame_data, pages, reused, target, observer_tiles_[observer]))
     {
