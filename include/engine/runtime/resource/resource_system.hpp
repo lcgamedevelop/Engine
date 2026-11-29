@@ -93,7 +93,7 @@ private:
     [[nodiscard]] bool validate_memory_info(const Resource& resource);
     [[nodiscard]] static bool decode_single(const schema::AssetEntryT& entry,
                                             const ResourceCodec& codec, std::uint64_t generation,
-                                            ByteView entity, std::unique_ptr<Resource>& output,
+                                            ByteBuffer& entity, std::unique_ptr<Resource>& output,
                                             std::string& message);
     [[nodiscard]] bool fail(ResourceError error, std::string message);
     void poll_reads();

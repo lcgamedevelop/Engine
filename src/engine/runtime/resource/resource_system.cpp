@@ -41,16 +41,14 @@ bool matches_content(ByteView bytes, const schema::AssetEntryT& entry)
     return entry.content_hash == hash::hex(hash::fnv1a(bytes));
 }
 
-bool parse_header(const schema::AssetEntryT& entry, ByteView bytes,
-                  schema::ResourceHeaderDataT& output)
+const schema::ResourceHeaderData* parse_header(const schema::AssetEntryT& entry, ByteView bytes)
 {
     ENGINE_PROFILE_FUNCTION();
-    output = {};
     if (entry.header_size < 16 || entry.header_size > 65536 ||
         entry.header_size > entry.content_size || bytes.size() < entry.header_size ||
         std::memcmp(bytes.data(), "ERS2", 4) != 0)
     {
-        return false;
+        return nullptr;
     }
     std::uint32_t length = 0;
     for (std::size_t index = 0; index < 4; ++index)
@@ -59,22 +57,33 @@ bool parse_header(const schema::AssetEntryT& entry, ByteView bytes,
     }
     if (length != entry.header_size - 8)
     {
-        return false;
+        return nullptr;
     }
     flatbuffers::Verifier verifier(reinterpret_cast<const std::uint8_t*>(bytes.data() + 8), length);
     if (!schema::VerifyResourceHeaderDataBuffer(verifier))
     {
-        return false;
+        return nullptr;
     }
-    auto header = schema::UnPackResourceHeaderData(bytes.data() + 8);
-    if (header->guid != entry.guid || header->kind != entry.kind ||
-        header->format_version != entry.format_version || header->format_version != 2 ||
-        header->payload_offset != entry.header_size ||
-        header->payload_size != entry.content_size - entry.header_size)
+    const auto* header = schema::GetResourceHeaderData(bytes.data() + 8);
+    if (header->guid()->string_view() != entry.guid || header->kind() != entry.kind ||
+        header->format_version() != entry.format_version || header->format_version() != 2 ||
+        header->payload_offset() != entry.header_size ||
+        header->payload_size() != entry.content_size - entry.header_size)
+    {
+        return nullptr;
+    }
+    return header;
+}
+
+bool validated_payload(const schema::AssetEntryT& entry, ByteView entity, ByteView& payload)
+{
+    ENGINE_PROFILE_ZONE("Resource.decode");
+    payload = {};
+    if (!matches_content(entity, entry) || !parse_header(entry, entity))
     {
         return false;
     }
-    output = std::move(*header);
+    payload = entity.subspan(entry.header_size);
     return true;
 }
 
@@ -442,19 +451,24 @@ bool ResourceSystem::begin_read_memory(std::unique_ptr<Resource>& candidate,
 }
 
 bool ResourceSystem::decode_single(const schema::AssetEntryT& entry, const ResourceCodec& handler,
-                                   std::uint64_t generation, ByteView entity,
+                                   std::uint64_t generation, ByteBuffer& entity,
                                    std::unique_ptr<Resource>& output, std::string& message)
 {
     ENGINE_PROFILE_ZONE("Resource.decodeSingle");
-    ByteBuffer payload;
+    ByteView payload;
     message.clear();
-    if (!decode_resource(entry, entity, payload))
+    if (!validated_payload(entry, entity, payload))
     {
         message = "Invalid resource envelope or hash: " + entry.path;
         return false;
     }
-    memory_profile::Allocation tracking;
-    tracking.track(memory_profile::Pool::resource_decode, payload.data(), payload.capacity());
+    // A valid envelope may include padding beyond the serialized header. Keep codec inputs
+    // scalar-aligned even for noncanonical offsets, using the same owned read buffer.
+    if (entry.header_size % alignof(std::uint64_t) != 0 && !payload.empty())
+    {
+        std::memmove(entity.data(), payload.data(), payload.size());
+        payload = ByteView(entity).first(payload.size());
+    }
     std::unique_ptr<Resource> candidate;
     if (!handler.decode(entry, payload, candidate, message) || !candidate ||
         candidate->info() != entry || candidate->kind() != entry.kind ||
@@ -789,14 +803,13 @@ bool ResourceSystem::encode_resource(std::string_view guid, schema::AssetKind ki
 bool ResourceSystem::decode_resource(const schema::AssetEntryT& entry, ByteView entity,
                                      ByteBuffer& payload)
 {
-    ENGINE_PROFILE_ZONE("Resource.decode");
+    ByteView verified;
     payload.clear();
-    schema::ResourceHeaderDataT header;
-    if (!matches_content(entity, entry) || !parse_header(entry, entity, header))
+    if (!validated_payload(entry, entity, verified))
     {
         return false;
     }
-    payload.assign(entity.begin() + entry.header_size, entity.end());
+    payload.assign(verified.begin(), verified.end());
     return true;
 }
 
@@ -825,14 +838,15 @@ bool ResourceSystem::read_header(std::string_view guid, schema::ResourceHeaderDa
     }
     const auto* entry = catalog_.find(guid);
     ByteBuffer bytes;
-    if (entry == nullptr || !entry->location ||
-        !files_.read(*entry->location, 0, entry->header_size, bytes) ||
-        !parse_header(*entry, bytes, output))
+    if (entry && entry->location && files_.read(*entry->location, 0, entry->header_size, bytes))
     {
-        output = {};
-        return fail(ResourceError::io_failed, "Cannot read resource header: " + std::string(guid));
+        if (const auto* header = parse_header(*entry, bytes))
+        {
+            header->UnPackTo(&output);
+            return true;
+        }
     }
-    return true;
+    return fail(ResourceError::io_failed, "Cannot read resource header: " + std::string(guid));
 }
 
 } // namespace engine
