@@ -8,6 +8,10 @@
 
 WebGPU 仅面向 [Web 运行产物](web-host.md#异步-webgpu-表面)。[异步表面准备](#异步表面准备)通过私有状态区分设备待就绪与失败；present_movie_frame 与 render 共用 RenderSubmitStatus。
 
+## Vulkan 图形管线本机缓存
+
+bgfx 创建的图形 PSO 可复用本机驱动的编译数据。每次设备初始化先用当前驱动生成的首份有效缓存识别设备，随后的 PSO 才读取本地文件。路径位于 App 缓存的 `vulkan-pso-v1/` 下，按 bgfx API、程序位宽、Vulkan 缓存头（vendor、device、pipelineCacheUUID）和 bgfx 状态键分开。读入时再次核对头和校验和；不可读、内容损坏或设备不匹配时重新编译。清理应用缓存后可重建。这些数据不随资源包发布。
+
 ## GPU 回读
 
 普通截图、HDR、离屏捕获、VSM 和 Meshlet 反馈共用私有 `GpuReadback`。原生按 bgfx 返回的完成帧读取，WebGPU 按缓冲映射回执读取。渲染帧继续提交，调用者使用同一套待定、完成和失败状态处理结果。

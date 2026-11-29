@@ -4,7 +4,10 @@
 
 #include <bgfx/bgfx.h>
 
+#include <array>
 #include <atomic>
+#include <cstddef>
+#include <filesystem>
 #include <cstdarg>
 #include <cstdint>
 #include <future>
@@ -34,6 +37,7 @@ struct RenderSystem::RendererCallbacks final : bgfx::CallbackI
     bool readback_received = false;
 
     // 以下两个方法只由主线程调用；bgfx 关闭后才可 finish。
+    void configure_pipeline_cache(bgfx::RendererType::Enum renderer);
     void process(TaskSystem* tasks);
     void finish() noexcept;
 
@@ -49,6 +53,14 @@ struct RenderSystem::RendererCallbacks final : bgfx::CallbackI
     std::uint32_t cacheReadSize(std::uint64_t id) override;
     bool cacheRead(std::uint64_t id, void* data, std::uint32_t size) override;
     void cacheWrite(std::uint64_t id, const void* data, std::uint32_t size) override;
+    std::mutex cache_mutex;
+    std::filesystem::path cache_root;
+    std::filesystem::path cache_directory;
+    std::array<std::byte, 32> device_header{};
+    std::uint64_t last_cache_id = 0;
+    std::uint64_t last_cache_hash = 0;
+    bool last_cache_hit = false;
+
     void captureBegin(std::uint32_t width, std::uint32_t height, std::uint32_t pitch,
                       bgfx::TextureFormat::Enum format, bool yflip) override;
     void captureEnd() override;

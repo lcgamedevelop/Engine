@@ -45,7 +45,7 @@ if(ENGINE_ENABLE_RUNTIME_DEPS)
         src/engine/runtime/render/gpu_memory_tracker.cpp
         src/engine/runtime/render/passes/frame_output.cpp)
     target_sources(engine_render PRIVATE src/engine/runtime/render/render_features.cpp src/engine/runtime/render/mesh_lod_selection.cpp src/engine/runtime/render/passes/atmosphere_pass.cpp src/engine/runtime/render/passes/debug_draw_pass.cpp)
-    target_link_libraries(engine_render PRIVATE engine_bgfx_debugdraw)
+    target_link_libraries(engine_render PRIVATE engine_bgfx_debugdraw engine::app)
     target_sources(
         engine_render
         PRIVATE src/engine/runtime/render/render_surface.cpp

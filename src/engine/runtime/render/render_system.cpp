@@ -539,6 +539,7 @@ bool RenderSystem::initialize_renderer()
             return false;
         }
     }
+    callbacks_->configure_pipeline_cache(init.type);
     init.callback = callbacks_.get();
 #if defined(ENGINE_ENABLE_MEMORY_PROFILING)
     static BgfxCpuAllocator cpu_allocator;
