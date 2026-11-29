@@ -141,6 +141,10 @@ bool Node::set_enabled(bool value) noexcept
     {
         return false;
     }
+    if (info->enabled == value)
+    {
+        return true;
+    }
     info->enabled = value;
     world_->invalidate_scene_state();
     current.event<Node>().id<ecs_detail::NodeRuntime>().entity(entity_id_).ctx(*this).emit();
@@ -179,6 +183,10 @@ bool Node::set_visible(bool value) noexcept
     if (!info)
     {
         return false;
+    }
+    if (info->visible == value)
+    {
+        return true;
     }
     info->visible = value;
     world_->invalidate_scene_state();
