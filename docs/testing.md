@@ -278,7 +278,7 @@ Release 回归覆盖渲染图依赖、HDR 和透明、实窗、天空及材质�
 
 `editor.asset_build` 和 `resource.codecs` 检查网格存储的平台覆盖、独立 Zstd 帧、原始数据回退和损坏帧拒绝。`editor.texture_pipeline` 核对批量准备后的 mip 与数组层字节。`engine.window_render` 和 `engine.render_submission` 在 Mac Metal 实窗覆盖增量准备、范围切换以及绘制结果。[资源构建设置](plugins/editor/resource-build.md) · [准备预算](runtime/class-diagrams/large-scene-preparation.md)
 
-在 2560×1440 Android 14 arm64 Vulkan 模拟器上，全效果 Bistro 外景按基线、网格压缩、小 mip 合批、材质就绪通知正序和逆序各启动一次。每次强停进程，保留系统文件缓存。到玩法就绪的两次均值依次为 10.127、9.374、7.330、7.116 秒，APK 从 408.79 MiB 降到 384.38 MiB。最终包的 2,717 个网格解压后逐字节一致，其余 534 项资源也逐字节一致。总览、庭院和灯泡近景 11,059,200 个像素的 RGB 差异为零。各阶段原始数据、启动期内存和屏幕实测在工作记录根目录的 `records/performance/experiments/render-lab/startup-resource-loading/20261129-bistro/`。
+在 Android 14 arm64 Vulkan 模拟器（2560×1440）上，每次强停进程并保留系统文件缓存。全效果 Bistro 从启动请求到玩法就绪，旧包两次均值为 7.372 秒，应用管线缓存为空时新版为 3.88 秒，保留该缓存时为 3.99 秒。独立屏幕观察中，首张完整外景出现在 4.076–4.410 秒。2,717 个静态网格、3,988,524 个顶点的 GPU 输入逐字节一致，三个固定机位的 RGB 差异为零。APK 为 392.19 MiB（原 384.38 MiB）。约 0.1 秒间隔独立采样的启动峰值 PSS 从 480.9 升至 556.5 MiB。资源配置、原始启动日志和屏幕采样位于工作记录根目录的 `records/performance/experiments/render-lab/startup-resource-loading/20261129-offline-mesh/`。
 
 ### 3D 区域图集
 
