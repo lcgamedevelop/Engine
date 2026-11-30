@@ -1,0 +1,9 @@
+[atlas]
+mode = "array"
+files = [
+    "textures/bistro/paris_stringlights_01_blue_color_emissive_emissive.png",
+    "textures/bistro/paris_stringlights_01_green_color_emissive_emissive.png",
+    "textures/bistro/paris_stringlights_01_orange_color_emissive_emissive.png",
+    "textures/bistro/paris_stringlights_01_pink_color_emissive_emissive.png",
+    "textures/bistro/paris_stringlights_01_red_color_emissive_emissive.png",
+]

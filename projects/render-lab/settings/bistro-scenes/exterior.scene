@@ -1,0 +1,131 @@
+active_camera = '1'
+name = 'Render Lab - exterior'
+
+[[nodes]]
+id = '1'
+name = 'Render Camera'
+parent = '0'
+
+    [[nodes.components]]
+    enabled = true
+    position = [ 20.0, 15.0, 25.0 ]
+    rotation = [ -25.0, 35.0, 0.0 ]
+    scale = [ 1.0, 1.0, 1.0 ]
+    type = 'transform'
+    visible = true
+
+    [[nodes.components]]
+    enabled = true
+    far_clip = 600.0
+    fov_degrees = 55.0
+    frustum_culling_enabled = true
+    near_clip = 0.10000000149011612
+    orthographic_size = 5.0
+    projection = 'perspective'
+    type = 'camera'
+    visible = true
+
+    [[nodes.components]]
+    ao_enabled = true
+    ao_fade_end = 150.0
+    ao_fade_start = 80.0
+    ao_power = 1.5
+    ao_radius = 0.34999999403953552
+    ao_strength = 0.80000001192092896
+    bloom_enabled = true
+    bloom_intensity = 0.079999998211860657
+    bloom_radius = 0.75
+    bloom_threshold = 1.0
+    enabled = true
+    exposure = 1.0
+    filmic_tonemap = true
+    hdr_enabled = true
+    ssr_enabled = false
+    ssr_max_distance = 80.0
+    ssr_max_steps = 64
+    ssr_resolution_scale = 0.5
+    ssr_roughness_cutoff = 0.69999998807907104
+    ssr_thickness = 0.15000000596046448
+    type = 'post_process'
+    visible = true
+
+[[nodes]]
+id = '2'
+name = 'Sun'
+parent = '0'
+
+    [[nodes.components]]
+    enabled = true
+    position = [ 0.0, 0.0, 0.0 ]
+    rotation = [ -48.0, -25.0, 0.0 ]
+    scale = [ 1.0, 1.0, 1.0 ]
+    type = 'transform'
+    visible = true
+
+    [[nodes.components]]
+    cast_shadows = true
+    color = [ 1.0, 0.95999997854232788, 0.89999997615814209, 1.0 ]
+    enabled = true
+    inner_angle = 20.0
+    intensity = 6.0
+    kind = 'directional'
+    outer_angle = 30.0
+    range = 10.0
+    shadow_bias = 0.0010000000474974513
+    shadow_cascade_blend = 0.10000000149011612
+    shadow_cascades = 4
+    shadow_distance = 180.0
+    shadow_method = 'shadow_map'
+    shadow_resolution = 4096
+    shadow_split_lambda = 0.60000002384185791
+    type = 'light'
+    visible = true
+
+[[nodes]]
+id = '3'
+name = 'Environment'
+parent = '0'
+
+    [[nodes.components]]
+    enabled = true
+    position = [ 0.0, 0.0, 0.0 ]
+    rotation = [ 0.0, 0.0, 0.0 ]
+    scale = [ 1.0, 1.0, 1.0 ]
+    type = 'transform'
+    visible = true
+
+    [[nodes.components]]
+    ambient_color = [ 0.5, 0.5, 0.5, 1.0 ]
+    ambient_equator_color = [ 1.0, 1.0, 1.0, 1.0 ]
+    ambient_ground_color = [ 1.0, 1.0, 1.0, 1.0 ]
+    ambient_intensity = 0.019999999552965164
+    ambient_sky_color = [ 1.0, 1.0, 1.0, 1.0 ]
+    ambient_tricolor = false
+    atmosphere_enabled = true
+    atmosphere_ground_albedo = [ 0.29999999999999999, 0.29999999999999999, 0.29999999999999999 ]
+    atmosphere_ground_height = 0.0
+    atmosphere_height = 100.0
+    atmosphere_mie_absorption = 0.00044400000479072332
+    atmosphere_mie_anisotropy = 0.80000001192092896
+    atmosphere_mie_scale_height = 1.2000000476837158
+    atmosphere_mie_scattering = 0.0039960001595318317
+    atmosphere_multiscatter_strength = 1.0
+    atmosphere_ozone_absorption = [ 0.00065007360000000002, 0.0018810000000000001, 8.5021199999999998e-05 ]
+    atmosphere_ozone_center_height = 25.0
+    atmosphere_ozone_half_width = 15.0
+    atmosphere_planet_radius = 6360.0
+    atmosphere_rayleigh_scale_height = 8.0
+    atmosphere_rayleigh_scattering = [ 0.0058024299999999999, 0.01355776, 0.033099999999999997 ]
+    atmosphere_sun_node_id = '2'
+    clear_color = 589967615
+    enabled = true
+    fog_color = [ 0.5, 0.5, 0.5, 1.0 ]
+    fog_density = 0.0099999997764825821
+    fog_end = 100.0
+    fog_mode = 'none'
+    fog_start = 0.0
+    ibl_enabled = false
+    ibl_intensity = 2.0
+    meshlet_culling_enabled = true
+    type = 'environment'
+    visible = true

@@ -1,0 +1,302 @@
+{
+  "version": 1,
+  "defaultCases": ["bistro-full-effects", "bistro-full-effects-motion"],
+  "cases": [
+    {
+      "id": "bistro-full-effects",
+      "scene": "exterior",
+      "position": [
+        -17,
+        4.5,
+        -1
+      ],
+      "target": [
+        -1,
+        3,
+        -2
+      ],
+      "fixture": "bistro_full_effects.ts",
+      "fullEffects": true,
+      "on": [
+        {
+          "op": "msaa",
+          "value": 4
+        },
+        {
+          "op": "anisotropy",
+          "value": true
+        },
+        {
+          "tool": "set_render_settings",
+          "args": {
+            "aoEnabled": true,
+            "bloomEnabled": true,
+            "hdrEnabled": true,
+            "filmicTonemap": true,
+            "iblEnabled": true,
+            "ssrEnabled": true,
+            "ssrResolutionScale": 0.5,
+            "atmosphereEnabled": true,
+            "meshletCullingEnabled": true,
+            "directionalShadows": true,
+            "fogMode": "exponential",
+            "fogDensity": 0.006,
+            "fogColor": [
+              0.56,
+              0.63,
+              0.69
+            ],
+            "rvt": {
+              "enabled": true,
+              "bounds": {
+                "minimum": {
+                  "x": -15,
+                  "y": -2,
+                  "z": -8
+                },
+                "maximum": {
+                  "x": -5,
+                  "y": 2,
+                  "z": 1
+                }
+              },
+              "virtual_resolution": 512,
+              "page_size": 128,
+              "page_border": 4,
+              "physical_pages": 64,
+              "pages_per_frame": 8
+            }
+          }
+        },
+        {
+          "tool": "set_light",
+          "target": "Sun",
+          "args": {
+            "shadowMethod": "virtual_shadow_map",
+            "virtualShadow": {
+              "virtual_resolution": 4096,
+              "first_clipmap_extent": 16,
+              "lod_bias": 0
+            }
+          }
+        }
+      ],
+      "cleanup": [
+        {
+          "tool": "set_light",
+          "target": "Sun",
+          "args": {
+            "shadowMethod": "shadow_map"
+          }
+        },
+        {
+          "op": "msaa",
+          "value": 1
+        },
+        {
+          "op": "anisotropy",
+          "value": false
+        }
+      ],
+      "nativeTrace": true
+    },
+    {
+      "id": "bistro-full-effects-2x",
+      "scene": "exterior",
+      "position": [
+        -17,
+        4.5,
+        -1
+      ],
+      "target": [
+        -1,
+        3,
+        -2
+      ],
+      "fixture": "bistro_full_effects.ts",
+      "fullEffects": true,
+      "on": [
+        {
+          "op": "msaa",
+          "value": 2
+        },
+        {
+          "op": "anisotropy",
+          "value": true
+        },
+        {
+          "tool": "set_render_settings",
+          "args": {
+            "aoEnabled": true,
+            "bloomEnabled": true,
+            "hdrEnabled": true,
+            "filmicTonemap": true,
+            "iblEnabled": true,
+            "ssrEnabled": true,
+            "ssrResolutionScale": 0.5,
+            "atmosphereEnabled": true,
+            "meshletCullingEnabled": true,
+            "directionalShadows": true,
+            "fogMode": "exponential",
+            "fogDensity": 0.006,
+            "fogColor": [
+              0.56,
+              0.63,
+              0.69
+            ],
+            "rvt": {
+              "enabled": true,
+              "bounds": {
+                "minimum": {
+                  "x": -15,
+                  "y": -2,
+                  "z": -8
+                },
+                "maximum": {
+                  "x": -5,
+                  "y": 2,
+                  "z": 1
+                }
+              },
+              "virtual_resolution": 512,
+              "page_size": 128,
+              "page_border": 4,
+              "physical_pages": 64,
+              "pages_per_frame": 8
+            }
+          }
+        },
+        {
+          "tool": "set_light",
+          "target": "Sun",
+          "args": {
+            "shadowMethod": "virtual_shadow_map",
+            "virtualShadow": {
+              "virtual_resolution": 4096,
+              "first_clipmap_extent": 16,
+              "lod_bias": 0
+            }
+          }
+        }
+      ],
+      "cleanup": [
+        {
+          "tool": "set_light",
+          "target": "Sun",
+          "args": {
+            "shadowMethod": "shadow_map"
+          }
+        },
+        {
+          "op": "msaa",
+          "value": 1
+        },
+        {
+          "op": "anisotropy",
+          "value": false
+        }
+      ],
+      "nativeTrace": true,
+      "samples": 2
+    },
+    {
+      "id": "bistro-full-effects-motion",
+      "scene": "exterior",
+      "position": [
+        -17,
+        4.5,
+        -1
+      ],
+      "target": [
+        -1,
+        3,
+        -2
+      ],
+      "fixture": "bistro_full_effects.ts",
+      "fullEffects": true,
+      "on": [
+        {
+          "op": "msaa",
+          "value": 4
+        },
+        {
+          "op": "anisotropy",
+          "value": true
+        },
+        {
+          "tool": "set_render_settings",
+          "args": {
+            "aoEnabled": true,
+            "bloomEnabled": true,
+            "hdrEnabled": true,
+            "filmicTonemap": true,
+            "iblEnabled": true,
+            "ssrEnabled": true,
+            "ssrResolutionScale": 0.5,
+            "atmosphereEnabled": true,
+            "meshletCullingEnabled": true,
+            "directionalShadows": true,
+            "fogMode": "exponential",
+            "fogDensity": 0.006,
+            "fogColor": [
+              0.56,
+              0.63,
+              0.69
+            ],
+            "rvt": {
+              "enabled": true,
+              "bounds": {
+                "minimum": {
+                  "x": -15,
+                  "y": -2,
+                  "z": -8
+                },
+                "maximum": {
+                  "x": -5,
+                  "y": 2,
+                  "z": 1
+                }
+              },
+              "virtual_resolution": 512,
+              "page_size": 128,
+              "page_border": 4,
+              "physical_pages": 64,
+              "pages_per_frame": 8
+            }
+          }
+        },
+        {
+          "tool": "set_light",
+          "target": "Sun",
+          "args": {
+            "shadowMethod": "virtual_shadow_map",
+            "virtualShadow": {
+              "virtual_resolution": 4096,
+              "first_clipmap_extent": 16,
+              "lod_bias": 0
+            }
+          }
+        }
+      ],
+      "cleanup": [
+        {
+          "tool": "set_light",
+          "target": "Sun",
+          "args": {
+            "shadowMethod": "shadow_map"
+          }
+        },
+        {
+          "op": "msaa",
+          "value": 1
+        },
+        {
+          "op": "anisotropy",
+          "value": false
+        }
+      ],
+      "nativeTrace": true,
+      "motion": true
+    }
+  ]
+}

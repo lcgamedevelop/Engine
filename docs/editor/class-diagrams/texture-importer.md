@@ -43,13 +43,15 @@ classDiagram
     TextureImporter ..> ResourceSystem : SDL同步读取内存
 ```
 
-PNG、JPG、JPEG、TGA、QOI、HDR、EXR 文件作为贴图导入。所有导入设置保存在同名 `.meta` 的 `[texture]` 表；资源源文件、材质及项目设置不复制这些参数。新 meta 写入 UASTC 默认设置；srgb 省略时按 LDR/HDR 分别取 true/false，已有显式值保持有效；旧图片 `importer = "source"` 必须显式改为 `texture` 并保留原 GUID。
+PNG、JPG、JPEG、TGA、QOI、DDS、HDR、EXR 文件作为贴图导入。DDS 使用 bimg 读取单张二维 BC1–BC5、BC7、RGBA8 或 BGRA8 的首级图像，输出 mip 链由导入器生成。所有导入设置保存在同名 `.meta` 的 `[texture]` 表；资源源文件、材质及项目设置不复制这些参数。新 meta 写入 UASTC 默认设置；srgb 省略时按 LDR/HDR 分别取 true/false，已有显式值保持有效；旧图片 `importer = "source"` 必须显式改为 `texture` 并保留原 GUID。
+
+LDR 在解码后、生成 mip 前按 `channel_map`、`normal_flip_green`、`normal_reconstruct_z` 的顺序转换像素。通道表依次给出输出 RGBA，可取源 `r/g/b/a` 或常量 `zero/one`。法线转换要求 `srgb = false`，Z 从转换后的 XY 重建为非负值。省略这些参数时保留解码通道原值。HDR 源不接受这些参数。转换仅产生导入缓存。
 
 LDR 的 `format` 为 `auto/rgba8/bc7/astc4x4/etc2`，决定最终 GPU 格式；storage=native 时 auto 在目标平台导入时解析，storage=basis 时保留已有运行时目标选择。HDR 只允许 `auto/rgba16f` 并保持半浮点。`compression` 为 `uastc/etc1s`，native 使用其离线中间结果，basis 保存该编码。ETC1S 的 `quality` 范围 1..255、默认 128；UASTC LDR 的 `rdo_quality_scalar` 范围 0.001..50、默认 1，直接采用上游 RDO lambda，越小失真越少。两种质量字段只允许出现在对应压缩模式中，切换模式时相应替换字段。`compression_level` 默认 2，UASTC 范围 0..4，ETC1S 范围 0..6。`srgb` 对 LDR 默认 true、HDR 默认 false，`mipmaps` 默认 true。HDR 不允许 srgb=true、ETC1S 或 LDR RDO 设置。未知字段、错误类型和超范围值使整批导入失败，保留上一批缓存。
 
 单张图片尺寸最多 8192×8192，像素总数最多 16777216；解码前读取图片头验证上限。输出支持单图二维纹理，完整 mip 链在导入时生成；显式目标格式由渲染器验证设备支持情况。
 
-仅当增量检查确认本批有贴图需要重新转换时，协调线程才在 oneTBB 下发前初始化编码器；初始化失败清理暂存产物并返回失败。仅查询 MCP、没有图片的构建或全部图片命中缓存时均不初始化编码器。每个 oneTBB 任务使用单线程 BasisU job pool，整体导入并行度由项目 `import_threads` 控制。源文件经 SDL 读入内存，所有支持的源格式使用 BasisU 自带解码器（EXR 使用随库提供的 TinyEXR），避免平台路径编码差异；编码输出不写 stdout，不干扰 MCP 协议。
+仅当增量检查确认本批有贴图需要重新转换时，协调线程才在 oneTBB 下发前初始化编码器；初始化失败清理暂存产物并返回失败。仅查询 MCP、没有图片的构建或全部图片命中缓存时均不初始化编码器。每个 oneTBB 任务使用单线程 BasisU job pool，整体导入并行度由项目 `import_threads` 控制。源文件经 SDL 读入内存。DDS 使用 bimg，其余格式使用 BasisU 自带解码器，EXR 使用随库提供的 TinyEXR。编码输出不写 stdout，不干扰 MCP 协议。
 
 缓存携带生成 `TextureDataT` 和明确 encoding：basis 保存完整编码，native 保存完整 mip / face 范围和最终 GPU 像素 / 块。同一资源只携带所选的一份载荷，经公共实体封装后保存为 `cache/gen/<完整GUID>`，不追加后缀。生成设置、storage、目标平台、源内容、Schema、BasisU / bimg 版本及平台格式映射版本共同参与增量键。native 的中间 Basis 字节不进入运行包。材质的具名纹理引用进入构建及运行依赖，打包与同步沿用统一 catalog。
 

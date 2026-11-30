@@ -29,4 +29,5 @@ node_modules/
 # 仅公开范例进入版本管理；其他项目完整保留在本地。
 /projects/*
 !/projects/showcase/
+!/projects/render-lab/
 /projects/*/settings/private/

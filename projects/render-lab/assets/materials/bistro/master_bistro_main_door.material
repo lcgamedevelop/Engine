@@ -1,0 +1,33 @@
+shader = "00000000-0000-4000-8000-000000000001"
+
+[[parameters]]
+name = "baseColor"
+type = "v4"
+value = [1.0, 1.0, 1.0, 1.0]
+
+[[parameters]]
+name = "metallic"
+type = "float"
+value = 1.0
+
+[[parameters]]
+name = "roughness"
+type = "float"
+value = 1.0
+
+[[parameters]]
+name = "uvTransform"
+type = "v4"
+value = [1.0, -1.0, 0.0, 1.0]
+
+[[textures]]
+name = "baseColorTexture"
+texture = "11b3f1c2-acef-5810-ae70-5d7bfb9883e1"
+
+[[textures]]
+name = "normalTexture"
+texture = "c01c3c07-e99b-5a8d-82bb-9590e32daf7b"
+
+[[textures]]
+name = "ormTexture"
+texture = "d7977799-e981-592c-aa40-34578e5f8edc"

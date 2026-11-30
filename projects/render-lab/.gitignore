@@ -1,0 +1,7 @@
+/sources/
+/assets/models/bistro/*.fbx
+/assets/textures/bistro/*.dds
+/assets/textures/bistro/*.png
+/assets/textures/bistro/*.hdr
+/assets/scenes/*.scene
+/assets/scenes/*/*.ktx

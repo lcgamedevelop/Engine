@@ -1,0 +1,16 @@
+shader = "00000000-0000-4000-8000-000000000001"
+
+[[parameters]]
+name = "baseColor"
+type = "v4"
+value = [0.34, 0.38, 0.43, 1]
+
+[[parameters]]
+name = "roughness"
+type = "float"
+value = 0.6
+
+[[parameters]]
+name = "metallic"
+type = "float"
+value = 0.0

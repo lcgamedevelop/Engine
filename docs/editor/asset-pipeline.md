@@ -78,7 +78,7 @@ DCC 集成采用 USD 交换场景，专有材质与数据由 DCC 适配插件转
 
 ## 图片与半浮点纹理
 
-普通图片支持 PNG/JPG/JPEG/TGA/QOI，线性 HDR 图片支持 Radiance HDR 与单部件 EXR。新图片的 `.meta` 自动生成贴图导入设置，示例：
+普通图片支持 PNG/JPG/JPEG/TGA/QOI/DDS，线性 HDR 图片支持 Radiance HDR 与单部件 EXR。DDS 支持单张二维 BC1–BC5（无符号）、BC7、RGBA8 和 BGRA8，读取首级像素并按导入设置生成 mip。新图片的 `.meta` 自动生成贴图导入设置，示例：
 
 ```toml
 guid = "<完整 GUID>"
@@ -110,8 +110,18 @@ srgb = false
 
 例如未压缩的 8 位通道 `128`，作为线性数据时约为 `0.502`，但误作 sRGB 解码后约为 `0.216`。对法线 XY，Shader 将其映射到 `[-1,1]` 后分别约为 `0.004` 和 `-0.568`，会明显改变方向；ORM 的遮蔽、粗糙度或金属度也会被错误改变。纹理绑定本身当前不校验颜色用途；修改 `.meta` 后重新导入，由正常增量管线更新资源。
 
+LDR 像素转换在解码后、生成 mip 前执行。基础色和自发光使用 `srgb = true`，默认保留解码后的 RGBA。DirectX BC5 法线可在 `[texture]` 中配置：
+
+```toml
+srgb = false
+normal_flip_green = true
+normal_reconstruct_z = true
+```
+
+对于已经包含 Z 的法线，只配置所需的 Y 翻转。对于没有有效遮蔽数据的 ORM，可用 `srgb = false` 和 `channel_map = ["one", "g", "b", "a"]`，保留粗糙度、金属度及 Alpha。通道映射接受四项，依次对应输出 RGBA，值为源 `r/g/b/a` 或常量 `zero/one`；先映射，再翻转绿色通道和重建 Z。转换结果直接进入 `cache/gen/` 的纹理编码流程。HDR 和 KTX 烘焙纹理沿用各自的线性导入设置。
+
 BasisU 使用已有依赖的 C++ 编码接口，整体并行度由项目 `[common].import_threads` 显式控制（当前配置为 8），每任务编码器使用单线程。`third_party/overlay-ports/basisu/quiet-library-output.patch` 将上游 HDR 输入诊断写到 stderr，确保 MCP stdout 只承载协议。
 
 KTX 使用独立 `texture_ktx` 导入器，支持线性 RGBA16F / RG16F 的 KTX1 二维或 cube 纹理，单层 mip 或完整 mip 链；不重新压缩或生成 mip。`.meta` 使用 `compression = "none"`、`srgb = false`，`format` 为 `auto` 或与容器一致的半浮点格式；若指定 `mipmaps`，须与源文件一致。生成的 TextureData 保留 KTX 数据，经统一目录加载后由 bgfx 创建纹理。当前不支持 KTX2、纹理数组或体纹理。
 
-HDR 导入保持大于 1 的线性辐亮度，并在渲染和 IBL 输入中转码为半浮点；UI 只接受 LDR。BasisU HDR 当前不保留 alpha、负 RGB 或超过 65216 的辐亮度，导入会明确失败；这些数据继续使用已有线性半浮点 KTX 管线。预过滤 IBL 的 cube/粗糙度 mip、RG16F BRDF LUT 和烘焙 lightmap 保留原 KTX，不进行有损重压缩。模型外部贴图与特效纹理继续引用这套通用贴图 GUID 资源，不额外建立导入链。BMP/DDS 等没有对应导入器的文件仍是原始 source 资源，不能视作已可渲染的纹理。
+HDR 导入保持大于 1 的线性辐亮度，并在渲染和 IBL 输入中转码为半浮点；UI 只接受 LDR。BasisU HDR 当前不保留 alpha、负 RGB 或超过 65216 的辐亮度，导入会明确失败；这些数据继续使用已有线性半浮点 KTX 管线。预过滤 IBL 的 cube/粗糙度 mip、RG16F BRDF LUT 和烘焙 lightmap 保留原 KTX，不进行有损重压缩。模型外部贴图与特效纹理继续引用这套通用贴图 GUID 资源，不额外建立导入链。BMP 等没有对应导入器的文件仍是原始 source 资源。
