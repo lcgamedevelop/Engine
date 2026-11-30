@@ -34,6 +34,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -224,6 +225,127 @@ bool texture(const Fixture& fixture, std::string_view guid, schema::TextureDataT
     }
     schema::GetTextureData(payload.data())->UnPackTo(&data);
     return true;
+}
+
+std::string dds_image(std::string_view fourcc, std::uint32_t width, std::uint32_t height,
+                      std::span<const std::uint8_t> blocks)
+{
+    std::string bytes(128, '\0');
+    const auto u32 = [&](std::size_t offset, std::uint32_t value)
+    {
+        for (std::size_t byte = 0; byte < 4; ++byte)
+        {
+            bytes[offset + byte] = static_cast<char>((value >> (8 * byte)) & 0xff);
+        }
+    };
+    bytes.replace(0, 4, "DDS ");
+    u32(4, 124);
+    u32(8, 0x81007);
+    u32(12, height);
+    u32(16, width);
+    u32(20, static_cast<std::uint32_t>(blocks.size()));
+    u32(76, 32);
+    u32(80, 4);
+    bytes.replace(84, 4, fourcc);
+    u32(108, 0x1000);
+    bytes.append(reinterpret_cast<const char*>(blocks.data()), blocks.size());
+    return bytes;
+}
+
+bool dds_tests()
+{
+    Fixture fixture;
+    ThreadSystem threads;
+    TaskSystem tasks(threads, {"Editor", 4, TaskPriority::low});
+    editor::AssetPipelineSystem pipeline(tasks);
+    if (!fixture.initialize() || !threads.initialize({}) || !tasks.initialize({}) ||
+        !pipeline.initialize({}))
+    {
+        return false;
+    }
+    constexpr auto normal_guid = "b3000000-0000-4000-8000-000000000001";
+    constexpr auto orm_guid = "b3000000-0000-4000-8000-000000000002";
+    constexpr auto color_guid = "b3000000-0000-4000-8000-000000000003";
+    constexpr std::string_view options =
+        "[texture]\nstorage=\"native\"\nformat=\"rgba8\"\nmipmaps=false\n";
+    const auto assets = fixture.root / "assets";
+    const auto normal_meta = assets / "normal.dds.meta";
+    const auto normal_linear = meta(normal_guid, "texture").append(options).append("srgb=false\n");
+    constexpr std::array<std::uint8_t, 32> normal_blocks = {
+        128, 128, 0, 0, 0, 0, 0, 0, 64, 64, 0, 0, 0, 0, 0, 0,
+        128, 128, 0, 0, 0, 0, 0, 0, 64, 64, 0, 0, 0, 0, 0, 0};
+    // BC3 alpha is 128 and the RGB565 endpoint is (0, 65, 107).
+    constexpr std::array<std::uint8_t, 16> color_block = {128, 128, 0,  0, 0, 0, 0, 0,
+                                                          13,  2,   13, 2, 0, 0, 0, 0};
+    const auto normal_dds = dds_image("ATI2", 5, 3, normal_blocks);
+    const auto color_dds = dds_image("DXT5", 4, 4, color_block);
+    const auto normal_options = "normal_flip_green=true\nnormal_reconstruct_z=true\n";
+    if (!expect(write(assets / "normal.dds", normal_dds) && write(assets / "orm.dds", color_dds) &&
+                    write(assets / "color.dds", color_dds) &&
+                    write(normal_meta, normal_linear + normal_options) &&
+                    write(assets / "orm.dds.meta",
+                          meta(orm_guid, "texture")
+                              .append(options)
+                              .append("srgb=false\nchannel_map=[\"one\",\"g\",\"b\",\"a\"]\n")) &&
+                    write(assets / "color.dds.meta", meta(color_guid, "texture").append(options)) &&
+                    build(pipeline, fixture),
+                "import BC5 normals and BC3 color and ORM maps directly"))
+    {
+        return false;
+    }
+    schema::TextureDataT normal, orm, color;
+    const auto near_pixel = [](const auto& data, std::array<int, 4> expected)
+    {
+        if (data.data.size() != std::size_t{data.width} * data.height * 4 || data.data.empty())
+        {
+            return false;
+        }
+        for (std::size_t offset = 0; offset < data.data.size(); ++offset)
+        {
+            if (std::abs(data.data[offset] - expected[offset % 4]) > 8)
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!expect(texture(fixture, normal_guid, normal) && normal.width == 5 && normal.height == 3 &&
+                    !normal.srgb && near_pixel(normal, {128, 191, 238, 255}) &&
+                    texture(fixture, orm_guid, orm) && !orm.srgb &&
+                    near_pixel(orm, {255, 65, 107, 128}) && texture(fixture, color_guid, color) &&
+                    color.srgb && near_pixel(color, {0, 65, 107, 128}),
+                "transforms preserve dimensions, sRGB settings and unaffected channels") ||
+        !expect(build(pipeline, fixture) && pipeline.last_build().imported == 0,
+                "unchanged DDS textures reuse their cache") ||
+        !expect(write(normal_meta, normal_linear + "normal_reconstruct_z=true\n") &&
+                    build(pipeline, fixture) && pipeline.last_build().imported == 1 &&
+                    texture(fixture, normal_guid, normal) &&
+                    near_pixel(normal, {128, 64, 238, 255}),
+                "changing the import parameters rebuilds only the affected texture"))
+    {
+        return false;
+    }
+    const auto catalog = read(fixture.root / "cache/catalog.bin");
+    const auto generated = fixture.root / "cache/gen" / normal_guid;
+    const auto stable = read(generated);
+    for (const auto* invalid :
+         {"normal_flip_green=true", "normal_reconstruct_z=\"true\"",
+          "channel_map=[\"r\",\"g\",\"b\"]", "channel_map=[\"r\",\"g\",\"b\",\"invalid\"]"})
+    {
+        if (!expect(
+                write(normal_meta, meta(normal_guid, "texture").append(options).append(invalid)) &&
+                    !pipeline.build_assets(fixture.root) &&
+                    read(fixture.root / "cache/catalog.bin") == catalog &&
+                    read(generated) == stable,
+                "invalid pixel transforms preserve the last published texture"))
+        {
+            return false;
+        }
+    }
+    return expect(write(normal_meta, normal_linear + normal_options) &&
+                      write(assets / "normal.dds", std::string_view(normal_dds).substr(0, 143)) &&
+                      !pipeline.build_assets(fixture.root) && read(generated) == stable,
+                  "reject a truncated DDS base level without publishing");
 }
 
 bool transcode(const schema::TextureDataT& texture, bool red)
@@ -1330,8 +1452,10 @@ bool opaque_etc2_tests()
 int main()
 {
     return expect(atlas_tests(), "validate atlas bindings, pages and incremental import") &&
-           opaque_etc2_tests() && expect(tests(), "validate color texture import") &&
+                   opaque_etc2_tests() && expect(tests(), "validate color texture import") &&
+                   expect(dds_tests(), "validate DDS and LDR pixel transforms") &&
                    expect(additional_source_tests(), "validate HDR and other texture sources") &&
                    expect(ktx_tests(), "validate KTX import")
-               ? 0 : 1;
+               ? 0
+               : 1;
 }

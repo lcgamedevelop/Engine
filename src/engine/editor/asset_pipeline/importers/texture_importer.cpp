@@ -16,6 +16,9 @@
 #include <basisu/encoder/jpgd.h>
 #include <basisu/encoder/pvpngreader.h>
 #include <basisu/transcoder/basisu_astc_hdr_core.h>
+#include <bimg/bimg.h>
+#include <bx/allocator.h>
+#include <bx/error.h>
 #include <flatbuffers/flatbuffers.h>
 #include <toml++/toml.hpp>
 
@@ -40,6 +43,7 @@ namespace
 
 constexpr std::uint32_t maximum_dimension = 8192;
 constexpr std::uint64_t maximum_pixels = 16U * 1024U * 1024U;
+constexpr std::array<std::uint8_t, 4> identity_channels = {0, 1, 2, 3};
 
 struct TextureSettings
 {
@@ -51,6 +55,9 @@ struct TextureSettings
     float rdo_quality_scalar = 1.0F;
     bool srgb = true;
     bool mipmaps = true;
+    std::array<std::uint8_t, 4> channel_map = identity_channels;
+    bool normal_flip_green = false;
+    bool normal_reconstruct_z = false;
 };
 
 bool dimensions(std::uint32_t width, std::uint32_t height)
@@ -91,9 +98,9 @@ bool settings(const std::filesystem::path& source, bool hdr, TextureSettings& ou
         error = "texture meta requires a [texture] table";
         return false;
     }
-    constexpr std::array<std::string_view, 8> fields = {
-        "format", "compression", "quality", "compression_level", "rdo_quality_scalar",
-        "srgb",   "mipmaps",     "storage"};
+    constexpr std::array<std::string_view, 11> fields = {
+        "format",  "compression", "quality",     "compression_level", "rdo_quality_scalar",  "srgb",
+        "mipmaps", "storage",     "channel_map", "normal_flip_green", "normal_reconstruct_z"};
     for (const auto& [key, value] : *table)
     {
         static_cast<void>(value);
@@ -134,6 +141,12 @@ bool settings(const std::filesystem::path& source, bool hdr, TextureSettings& ou
     }
     if (hdr)
     {
+        if (table->contains("channel_map") || table->contains("normal_flip_green") ||
+            table->contains("normal_reconstruct_z"))
+        {
+            error = "pixel transforms are supported only for LDR textures";
+            return false;
+        }
         output.format = schema::TextureFormat::rgba16f;
         if (table->contains("rdo_quality_scalar"))
         {
@@ -181,7 +194,7 @@ bool settings(const std::filesystem::path& source, bool hdr, TextureSettings& ou
         }
         output.rdo_quality_scalar = static_cast<float>(*value);
     }
-    for (const char* name : {"srgb", "mipmaps"})
+    for (const char* name : {"srgb", "mipmaps", "normal_flip_green", "normal_reconstruct_z"})
     {
         if (table->contains(name) && !(*table)[name].is_boolean())
         {
@@ -196,6 +209,129 @@ bool settings(const std::filesystem::path& source, bool hdr, TextureSettings& ou
         return false;
     }
     output.mipmaps = (*table)["mipmaps"].value_or(true);
+    output.normal_flip_green = (*table)["normal_flip_green"].value_or(false);
+    output.normal_reconstruct_z = (*table)["normal_reconstruct_z"].value_or(false);
+    if (output.srgb && (output.normal_flip_green || output.normal_reconstruct_z))
+    {
+        error = "normal transforms require srgb=false";
+        return false;
+    }
+    if (table->contains("channel_map"))
+    {
+        const auto* map = (*table)["channel_map"].as_array();
+        if (map == nullptr || map->size() != output.channel_map.size())
+        {
+            error = "channel_map requires four output channels in RGBA order";
+            return false;
+        }
+        constexpr std::array<std::string_view, 6> channels = {"r", "g", "b", "a", "zero", "one"};
+        for (std::size_t index = 0; index < map->size(); ++index)
+        {
+            const auto source_channel = (*map)[index].value<std::string_view>();
+            const auto channel = std::find(channels.begin(), channels.end(),
+                                           source_channel.value_or(std::string_view{}));
+            if (channel == channels.end())
+            {
+                error = "channel_map values must be r, g, b, a, zero or one";
+                return false;
+            }
+            output.channel_map[index] = static_cast<std::uint8_t>(channel - channels.begin());
+        }
+    }
+    return true;
+}
+
+void transform_pixels(basisu::image& image, const TextureSettings& configuration)
+{
+    ENGINE_PROFILE_FUNCTION();
+    const bool remap = configuration.channel_map != identity_channels;
+    if (!remap && !configuration.normal_flip_green && !configuration.normal_reconstruct_z)
+    {
+        return;
+    }
+    for (auto& pixel : std::span(image.get_ptr(), image.get_total_pixels()))
+    {
+        if (remap)
+        {
+            const std::array<std::uint8_t, 6> channels = {pixel[0], pixel[1], pixel[2],
+                                                          pixel[3], 0,        255};
+            for (std::size_t index = 0; index < configuration.channel_map.size(); ++index)
+            {
+                pixel[index] = channels[configuration.channel_map[index]];
+            }
+        }
+        if (configuration.normal_flip_green)
+        {
+            pixel[1] = static_cast<std::uint8_t>(255U - pixel[1]);
+        }
+        if (configuration.normal_reconstruct_z)
+        {
+            const float x = pixel[0] * (2.0F / 255.0F) - 1.0F;
+            const float y = pixel[1] * (2.0F / 255.0F) - 1.0F;
+            const float z = std::sqrt(std::max(0.0F, 1.0F - x * x - y * y));
+            pixel[2] = static_cast<std::uint8_t>(std::lround((z + 1.0F) * 127.5F));
+        }
+    }
+}
+
+bool read_dds(std::span<const std::uint8_t> bytes, basisu::image& image, std::string& error)
+{
+    ENGINE_PROFILE_FUNCTION();
+    constexpr std::array<std::uint8_t, 4> magic = {'D', 'D', 'S', ' '};
+    if (bytes.size() < 128 || !std::equal(magic.begin(), magic.end(), bytes.begin()))
+    {
+        error = "invalid DDS header";
+        return false;
+    }
+    const auto u32 = [&](std::size_t offset)
+    {
+        return std::uint32_t(bytes[offset]) | (std::uint32_t(bytes[offset + 1]) << 8U) |
+               (std::uint32_t(bytes[offset + 2]) << 16U) |
+               (std::uint32_t(bytes[offset + 3]) << 24U);
+    };
+    constexpr std::uint32_t dx10 = 0x30315844U;
+    const bool extended = (u32(80) & 4U) != 0 && u32(84) == dx10;
+    if (u32(4) != 124 || u32(76) != 32 ||
+        (extended &&
+         (bytes.size() < 148 || u32(132) != 3 || (u32(136) & 4U) != 0 || u32(140) != 1)))
+    {
+        error = "DDS requires a valid single 2D image header";
+        return false;
+    }
+    bimg::ImageContainer container{};
+    bx::Error parse_error;
+    const auto size = static_cast<std::uint32_t>(bytes.size());
+    if (!bimg::imageParse(container, bytes.data(), size, &parse_error) || !parse_error.isOk() ||
+        !dimensions(container.m_width, container.m_height) || container.m_depth != 0 ||
+        container.m_cubeMap || container.m_numLayers != 1 || container.m_offset >= size)
+    {
+        error = "invalid DDS header or unsupported texture dimensions/type";
+        return false;
+    }
+    using Format = bimg::TextureFormat;
+    constexpr std::array formats = {Format::BC1, Format::BC2, Format::BC3,   Format::BC4,
+                                    Format::BC5, Format::BC7, Format::RGBA8, Format::BGRA8};
+    if (std::find(formats.begin(), formats.end(), container.m_format) == formats.end())
+    {
+        error = "unsupported DDS pixel format";
+        return false;
+    }
+    if (!bimg::isCompressed(container.m_format) && (u32(8) & 8U) != 0 &&
+        u32(20) != container.m_width * 4U)
+    {
+        error = "uncompressed DDS requires tightly packed rows";
+        return false;
+    }
+    bimg::ImageMip mip{};
+    if (!bimg::imageGetRawData(container, 0, 0, bytes.data(), size, mip))
+    {
+        error = "invalid or truncated DDS base mip";
+        return false;
+    }
+    bx::DefaultAllocator allocator;
+    image.resize(container.m_width, container.m_height);
+    bimg::imageDecodeToRgba8(&allocator, image.get_ptr(), mip.m_data, container.m_width,
+                             container.m_height, image.get_pitch() * 4U, mip.m_format);
     return true;
 }
 
@@ -290,6 +426,10 @@ bool read_image(std::span<const std::uint8_t> bytes, std::string_view extension,
 {
     ENGINE_PROFILE_FUNCTION();
     const auto* data = bytes.data();
+    if (extension == ".dds")
+    {
+        return read_dds(bytes, image, error);
+    }
     if (extension == ".png")
     {
         pv_png::png_info info{};
@@ -512,7 +652,7 @@ std::string_view TextureImporter::version() noexcept
 {
     ENGINE_PROFILE_FUNCTION();
     // TinyEXR 3.3 and stb 2026-08-02 also change decoding, independent of the BasisU version.
-    return "basisu-" BASISU_LIB_VERSION_STRING "-texture-importer-4-native-map-1";
+    return "basisu-" BASISU_LIB_VERSION_STRING "-texture-importer-5-native-map-1";
 }
 
 bool TextureImporter::initialize(std::string& error)
@@ -568,6 +708,7 @@ bool TextureImporter::convert(const ImportAsset& asset, const ImportContext& con
         {
             return false;
         }
+        transform_pixels(image, configuration);
         parameters.m_source_images.push_back(std::move(image));
         parameters.set_format_mode(configuration.uastc ? basist::basis_tex_format::cUASTC_LDR_4x4
                                                        : basist::basis_tex_format::cETC1S);
@@ -643,7 +784,8 @@ bool TextureImporter::matches(const std::filesystem::path& source) const
     ENGINE_PROFILE_FUNCTION();
     const auto extension = source_extension(source);
     return extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
-           extension == ".tga" || extension == ".qoi" || extension == ".hdr" || extension == ".exr";
+           extension == ".tga" || extension == ".qoi" || extension == ".dds" ||
+           extension == ".hdr" || extension == ".exr";
 }
 bool TextureImporter::inspect_batch(const ImportContext& context, std::string& fingerprint,
                                     std::string& error)
@@ -653,7 +795,8 @@ bool TextureImporter::inspect_batch(const ImportContext& context, std::string& f
     {
         return false;
     }
-    fingerprint += ":" + std::string(version()) + ":" + context.target_platform;
+    fingerprint += ":" + std::string(version()) + ":bimg-" + std::to_string(BIMG_API_VERSION) +
+                   ":" + context.target_platform;
     return true;
 }
 bool TextureImporter::prepare_batch(const ImportContext&, TaskDescription& task,
