@@ -360,6 +360,13 @@ bool RenderSystem::SceneGpuResources::prepare_lighting(
                 {
                     draw.sun_light = {lights.front().direction_outer, lights.front().color_intensity};
                 }
+                draw.use_forward_lights = directional_count == 1 && lights.size() > 1 &&
+                                          lights.size() <= draw.forward_lights.size() &&
+                                          vsm == nullptr && frame.local_records.empty();
+                if (draw.use_forward_lights)
+                {
+                    std::copy(lights.begin(), lights.end(), draw.forward_lights.begin());
+                }
                 draw.shadow_light = shadow_light;
                 draw.shadow_bias = light_settings.shadow_bias;
                 draw.inverse_shadow_size = 1.0F / config.shadow_atlas_size;
@@ -478,6 +485,12 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
         bgfx::setViewUniform(draw.id, single_sun_light, draw.sun_light.data(), 2);
     }
     draw.cluster->bind_view(draw.id, virtual_shadow_view);
+    if (draw.use_forward_lights && mode == SceneDrawMode::opaque)
+    {
+        static_assert(sizeof(render_detail::ClusterLight) == 4 * sizeof(std::array<float, 4>));
+        bgfx::setViewUniform(draw.id, forward_lights_uniform, draw.forward_lights.data(),
+                             4 * render_detail::SceneDrawView::forward_light_capacity);
+    }
     [[maybe_unused]] std::uint32_t coverage_draws = 0;
     [[maybe_unused]] std::uint32_t solid_depth_draws = 0;
     [[maybe_unused]] std::uint32_t position_stream_draws = 0;
@@ -514,10 +527,33 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                 pbr_opaque ? program->instanced_pbr_opaque_program : program->instanced_program;
             const bool single_sun = single_sun_view && pbr_opaque &&
                                     bgfx::isValid(program->single_sun_program);
+            const bool virtual_shadow = virtual_shadow_view && !material.frame_textures;
+            const bool rvt_active = draw.rvt && draw.rvt->available() &&
+                                    bgfx::isValid(program->rvt_program) && !material.frame_textures;
+            const bool rvt_receiver = mesh.rvt_role == schema::RvtRole::reader ||
+                                      mesh.rvt_role == schema::RvtRole::writer_reader;
+            const bool standard_shadows = !single_sun && pbr_opaque && !capture &&
+                                          bgfx::isValid(program->pbr_standard_program) &&
+                                          !(rvt_active && rvt_receiver) && !virtual_shadow &&
+                                          draw.shadow->local_records.empty();
+            const bool forward_lights = standard_shadows && draw.use_forward_lights &&
+                                        bgfx::isValid(program->pbr_forward_program) &&
+                                        material.solid_depth && !ibl_ready && !use_ao &&
+                                        !item.has_lightmap && !item.has_probe;
             if (single_sun)
             {
                 regular_program = program->single_sun_program;
                 instanced_program = program->instanced_single_sun_program;
+            }
+            else if (forward_lights)
+            {
+                regular_program = program->pbr_forward_program;
+                instanced_program = program->instanced_pbr_forward_program;
+            }
+            else if (standard_shadows)
+            {
+                regular_program = program->pbr_standard_program;
+                instanced_program = program->instanced_pbr_standard_program;
             }
             if (mode == SceneDrawMode::surface)
             {
@@ -579,6 +615,21 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                 // The built-in opaque variant declares no scene color, depth or planar inputs.
                 avoided_uniform_bytes += 20 * sizeof(float);
             }
+            if (!coverage_depth && !single_sun && !standard_shadows)
+            {
+                if (rvt_active)
+                {
+                    draw.rvt->bind(rvt_receiver, draw.world_origin);
+                }
+                else
+                {
+                    rvt_fallback.bind();
+                }
+                if (forward_inputs && !virtual_shadow)
+                {
+                    bgfx::setTexture(10, virtual_shadow_sampler, shadow_fallback);
+                }
+            }
             if (!solid_depth &&
                 !program->bind_material(material, frame_textures, draw.max_anisotropy,
                                         material_pass))
@@ -587,17 +638,6 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
             }
             if (!coverage_depth)
             {
-                if (!single_sun && draw.rvt && bgfx::isValid(program->rvt_program) &&
-                    !material.frame_textures)
-                {
-                    draw.rvt->bind(mesh.rvt_role == schema::RvtRole::reader ||
-                                       mesh.rvt_role == schema::RvtRole::writer_reader,
-                                   draw.world_origin);
-                }
-                else if (!single_sun)
-                {
-                    render_detail::RvtPass::bind_disabled();
-                }
                 const float surface_value[]{material.cull != schema::CullMode::back ? 1.0F : 0.0F,
                                             static_cast<float>(material.blend), 0, 0};
                 bgfx::setUniform(surface, surface_value);
@@ -619,7 +659,6 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                 const auto shadow_texture = targets().shadow.texture();
                 bgfx::setTexture(render_detail::shadow_sampler_stage, shadow_sampler,
                                  bgfx::isValid(shadow_texture) ? shadow_texture : shadow_fallback);
-                const bool virtual_shadow = virtual_shadow_view && !material.frame_textures;
                 const bool depth_ranges = virtual_shadow && !item.has_lightmap &&
                                           bgfx::isValid(program->depth_program) &&
                                           bgfx::isValid(draw.vsm.depth_ranges);
@@ -642,7 +681,7 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                                      ? BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_MIN_ANISOTROPIC |
                                            BGFX_SAMPLER_MAG_ANISOTROPIC
                                      : UINT32_MAX);
-                if (!single_sun)
+                if (!single_sun && !forward_lights)
                 {
                     draw.cluster->bind(virtual_shadow);
                 }

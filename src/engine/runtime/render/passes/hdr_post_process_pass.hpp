@@ -39,6 +39,7 @@ public:
     [[nodiscard]] bool begin_opaque_depth(const float* view, const float* projection);
     // clear_color 沿用显示空间 RGBA8 语义，解码为线性值后参与统一曝光和色调映射。
     [[nodiscard]] bool isolate_opaque_depth(bool enabled);
+    [[nodiscard]] bool prepare_in_place_transparency(bool enabled);
     [[nodiscard]] std::uint64_t allocation_revision() const noexcept
     {
         return allocation_revision_;
@@ -58,7 +59,7 @@ public:
     [[nodiscard]] bgfx::TextureHandle scene_color() const noexcept
     {
         ENGINE_PROFILE_FUNCTION_PROBE();
-        return reuse_opaque_color() ? color_ : final_color_;
+        return (reuse_opaque_color() || in_place_transparency_) ? color_ : final_color_;
     }
     void begin_transparency(bgfx::TextureHandle frozen_scene, const float* view,
                             const float* projection);
@@ -86,6 +87,8 @@ private:
     bgfx::TextureHandle black_ = BGFX_INVALID_HANDLE;
     std::uint64_t allocation_revision_ = 0;
     bool isolated_depth_ = false;
+    bool in_place_transparency_ = false;
+    bgfx::FrameBufferHandle in_place_framebuffer_ = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle transparent_depth_ = BGFX_INVALID_HANDLE;
     bgfx::FrameBufferHandle isolated_framebuffer_ = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle color_ = BGFX_INVALID_HANDLE;

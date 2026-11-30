@@ -20,6 +20,7 @@
 #include "runtime/render/resources/gpu_mesh.hpp"
 #include "runtime/render/resources/gpu_program.hpp"
 #include "runtime/render/resources/gpu_texture.hpp"
+#include "runtime/render/rvt/rvt_pass.hpp"
 #include "runtime/render/scene_draw.hpp"
 
 #include <array>
@@ -141,6 +142,9 @@ struct RenderSystem::SceneGpuResources
     bgfx::UniformHandle shadow_splits = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_params = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_settings = BGFX_INVALID_HANDLE;
+    render_detail::RvtFallback rvt_fallback;
+    bgfx::UniformHandle forward_lights_uniform = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle virtual_shadow_sampler = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_sampler = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle shadow_fallback = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle ibl_params = BGFX_INVALID_HANDLE;

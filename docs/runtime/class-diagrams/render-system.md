@@ -867,6 +867,7 @@ classDiagram
         +opaque_color() bgfx::TextureHandle
         +opaque_specular() bgfx::TextureHandle
         +scene_color() bgfx::TextureHandle
+        +prepare_in_place_transparency(bool enabled) bool
         +begin_transparency(bgfx::TextureHandle frozen_scene, const float* view, const float* projection) void
         +resolve(const RenderSettings& settings) bool
         +resource_count() uint32_t
@@ -880,7 +881,7 @@ classDiagram
     HdrPostProcessPass ..> bgfx : 私有使用
 ```
 
-SSR 合成结果独立保存，合成完成后不透明颜色附件可由多重采样透明通道复用。透明通道仍先把合成结果写入全部颜色样本，再共享同一深度附件进行混合。SSR 关闭时，透明通道使用专用颜色附件以保留折射的输入。
+SSR 合成结果独立保存，合成完成后不透明颜色附件可由多重采样透明通道复用。透明通道仍先把合成结果写入全部颜色样本，再共享同一深度附件进行混合。单采样且 SSR 关闭时，透明材质未读取帧纹理、没有已登记扩展、当前不透明颜色无需跨帧保留，可在不透明颜色附件上直接混合。其余路径保持独立颜色附件及原有的场景冻结流程。
 
 SSR 只读取 HDR 不透明颜色和镜面贡献的单采样解析纹理。开启 SSR 的多重采样路径为这两项颜色附件声明只保留解析结果，Metal 在原有解析结束后丢弃逐样本结果。后续透明通道开始时先清除颜色并填充全部样本，继续使用不透明阶段保留的深度。该提示由后端消费，其他后端可保守保留逐样本数据。[Filament 的 Metal MSAA 解析](https://github.com/google/filament/blob/414602be0e255ac0045d684d7dd5299d760d0de5/filament/backend/src/metal/MetalHandles.mm#L1252-L1274)
 

@@ -67,6 +67,10 @@ struct GpuProgram
     bgfx::ShaderHandle pbr_opaque_shader = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle pbr_opaque_program = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle instanced_pbr_opaque_program = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle pbr_standard_program = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle instanced_pbr_standard_program = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle pbr_forward_program = BGFX_INVALID_HANDLE;
+    bgfx::ProgramHandle instanced_pbr_forward_program = BGFX_INVALID_HANDLE;
     bgfx::ShaderHandle surface_shader = BGFX_INVALID_HANDLE;
     bgfx::ProgramHandle surface_program = BGFX_INVALID_HANDLE;
     bgfx::ShaderHandle depth_shader = BGFX_INVALID_HANDLE;

@@ -82,7 +82,6 @@ classDiagram
         +prepare_pages(VirtualTextureCache& cache, const RenderFrameData& sources) bool
         +invalidate_sources(VirtualTextureCache& cache, const RenderFrameData& sources) void
         +bind(bool receiver, const Vec3& origin) void
-        +bind_disabled() void
         +available() bool
         +surface_revision() uint64
         +resident_bytes() uint64
@@ -232,6 +231,16 @@ classDiagram
         +draw(const RvtStatus& status, const RvtPass* pass, const RvtDebugOptions& options, const FrameOutput& output) bool
         +release_gpu() void
     }
+    class RvtFallback {
+        <<render private>>
+        +prepare() bool
+        +bind() void
+        +release() void
+        +resource_count() uint32
+    }
+    class SceneGpuResources
+    SceneGpuResources *-- RvtFallback : 场景缺省纹理
+    RvtDebugView *-- RvtFallback : 无活动页时按需准备
     class RenderSystem
     class VirtualTextureCache
     class FontSystem

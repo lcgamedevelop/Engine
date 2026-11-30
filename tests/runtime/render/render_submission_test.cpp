@@ -10,6 +10,7 @@
 #include "runtime/render/gpu_memory.hpp"
 #include "runtime/render/passes/hdr_graph.hpp"
 #include "runtime/render/render_constants.hpp"
+#include "runtime/render/render_extension.hpp"
 #include "runtime/render/render_system.hpp"
 #include "runtime/resource/mesh_render_data.hpp"
 #include "runtime/scene/camera.hpp"
@@ -1036,9 +1037,57 @@ int test()
     auto screen_effects = test_support::read_settings(post);
     SceneCaptureImage ssr_image, ssr_restored;
     RenderViewStats ssr_stats;
-    if (!expect(has_view(render_detail::ambient_occlusion_depth_view) &&
+    if (!expect(!has_view(render_detail::ambient_occlusion_depth_view) &&
                     !has_view(render_detail::surface_view),
-                "SSR off submits shared scene depth without material surfaces"))
+                "The scene skips unused surface and depth passes"))
+    {
+        return 1;
+    }
+    class PassThroughExtension final : public RenderExtension
+    {
+    public:
+        bool draw(const RenderContext&) override
+        {
+            drew = true;
+            return true;
+        }
+        void release_scene() noexcept override {}
+        void release_gpu() noexcept override {}
+        bool drew = false;
+    } pass_through;
+    SceneCaptureImage in_place, frozen;
+    if (!first_material.set_blend_mode(schema::BlendMode::alpha_blend) ||
+        !first_material.set_v4("baseColor", {.2, .6, .9, .5}) ||
+        !capture(window, renderer, in_place, ssr_stats) ||
+        !expect(!has_view(render_detail::scene_copy_view),
+                "A transparent material without frame inputs draws onto the opaque color") ||
+        !renderer.add_extension(pass_through) ||
+        !capture(window, renderer, frozen, ssr_stats) ||
+        !expect(pass_through.drew, "The separate color path submits the registered extension") ||
+        !renderer.remove_extension(pass_through) ||
+        !pixels(in_place, frozen, "In-place transparency preserves every HDR pixel") ||
+        !first_material.set_blend_mode(schema::BlendMode::opaque) ||
+        !first_material.set_v4("baseColor", {.2, .6, .9, 1}))
+    {
+        return 1;
+    }
+    auto local_node = scene->create_node("Unshadowed forward point light");
+    auto local = local_node.add_component<Light>();
+    LightSettings local_settings;
+    local_settings.kind = schema::LightKind::point;
+    local_settings.range = 8;
+    local_settings.intensity = 12;
+    TransformSettings local_pose;
+    local_pose.position = {-2, -1, 2};
+    SceneCaptureImage forward_lights, clustered_lights;
+    if (!local || !local_node.get_component<Transform>().set_settings(local_pose) ||
+        !local.set_settings(local_settings) || !capture(window, renderer, forward_lights, ssr_stats) ||
+        !expect(forward_lights.rgba != instanced.rgba, "The local light contributes to the image") ||
+        !first_material.set_float("alphaCutoff", .1F) ||
+        !capture(window, renderer, clustered_lights, ssr_stats) ||
+        !pixels(forward_lights, clustered_lights,
+                "A small forward light set preserves clustered HDR shading") ||
+        !first_material.set_float("alphaCutoff", 0) || !scene->destroy_node(local_node.id()))
     {
         return 1;
     }

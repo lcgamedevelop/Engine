@@ -1,8 +1,8 @@
 #include "runtime/render/rvt/rvt_debug_view.hpp"
-#include "runtime/performance/function_profile.hpp"
-#include "runtime/performance/profiling.hpp"
 #include "fs_rvt_debug.bin.h"
 #include "runtime/font/font_system.hpp"
+#include "runtime/performance/function_profile.hpp"
+#include "runtime/performance/profiling.hpp"
 #include "runtime/render/passes/frame_output.hpp"
 #include "runtime/render/render_constants.hpp"
 #include "runtime/render/rvt/rvt_pass.hpp"
@@ -99,6 +99,11 @@ bool RvtDebugView::draw(const RvtStatus& status, const RvtPass* pass,
     {
         return false;
     }
+    const bool active = pass && pass->available();
+    if (!active && !fallback_.prepare())
+    {
+        return false;
+    }
     const float width = output.width(), height = output.height();
     const bool overview = options.mode == RvtDebugMode::overview;
     const unsigned count = overview ? 3 : 1;
@@ -151,13 +156,13 @@ bool RvtDebugView::draw(const RvtStatus& status, const RvtPass* pass,
         const float parameters[]{mode, float(options.channel), float(options.mip),
                                  available ? 1.F : 0.F};
         bgfx::setUniform(options_, parameters);
-        if (pass)
+        if (active)
         {
             pass->bind(false, {});
         }
         else
         {
-            RvtPass::bind_disabled();
+            fallback_.bind();
         }
         bgfx::setVertexBuffer(0, &vertices);
         bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_BLEND_ALPHA);
@@ -211,7 +216,7 @@ bool RvtDebugView::draw(const RvtStatus& status, const RvtPass* pass,
         const float px = x + 8 + (horizontal ? index * (tile + 8) : 0),
                     py = y + 80 + (horizontal ? 0 : index * (tile + 24));
         if (!text(titles[mode], px, py + 12) ||
-            !rectangle(px, py + 18, tile, tile, float(mode), pass && pass->available()))
+            !rectangle(px, py + 18, tile, tile, float(mode), active))
         {
             return false;
         }
@@ -221,6 +226,7 @@ bool RvtDebugView::draw(const RvtStatus& status, const RvtPass* pass,
 void RvtDebugView::release_gpu() noexcept
 {
     ENGINE_PROFILE_FUNCTION();
+    fallback_.release();
     if (bgfx::isValid(program_))
     {
         bgfx::destroy(program_);

@@ -437,11 +437,6 @@ void RvtPass::set_diagnostics(std::uint32_t flags) noexcept
 void RvtPass::bind(bool receiver, const Vec3& origin) const
 {
     ENGINE_PROFILE_FUNCTION();
-    if (!available())
-    {
-        bind_disabled();
-        return;
-    }
     const auto& a = settings_.bounds.minimum();
     const auto& b = settings_.bounds.maximum();
     const float bounds[]{float(a.x() - origin.x()), float(a.z() - origin.z()),
@@ -460,13 +455,74 @@ void RvtPass::bind(bool receiver, const Vec3& origin) const
     bgfx::setTexture(8, atlas_sampler_, atlas_);
     bgfx::setTexture(9, table_sampler_, table_);
 }
-void RvtPass::bind_disabled()
+RvtFallback::~RvtFallback() noexcept
 {
-    ENGINE_PROFILE_FUNCTION();
-    const auto handle = bgfx::createUniform("u_rvt_parameters", bgfx::UniformType::Vec4);
-    const float parameters[]{0, 0, 0, 0};
-    bgfx::setUniform(handle, parameters);
-    bgfx::destroy(handle);
+    release();
+}
+bool RvtFallback::prepare()
+{
+    if (bgfx::isValid(parameters_))
+    {
+        return true;
+    }
+    parameters_ = bgfx::createUniform("u_rvt_parameters", bgfx::UniformType::Vec4);
+    if (!bgfx::isValid(parameters_))
+    {
+        return false;
+    }
+    constexpr std::array<std::uint32_t, 3> empty{};
+    constexpr auto flags = BGFX_SAMPLER_UVW_CLAMP | BGFX_SAMPLER_POINT;
+    if (!bgfx::isTextureValid(0, false, 3, bgfx::TextureFormat::RGBA8, flags))
+    {
+        return true;
+    }
+    atlas_ = bgfx::createTexture2D(1, 1, false, 3, bgfx::TextureFormat::RGBA8, flags,
+                                   bgfx::copy(empty.data(), sizeof(empty)));
+    table_ = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, flags,
+                                   bgfx::copy(empty.data(), sizeof(empty[0])));
+    atlas_sampler_ = bgfx::createUniform("s_rvt_atlas", bgfx::UniformType::Sampler);
+    table_sampler_ = bgfx::createUniform("s_rvt_table", bgfx::UniformType::Sampler);
+    if (!bgfx::isValid(atlas_) || !bgfx::isValid(table_) || !bgfx::isValid(atlas_sampler_) ||
+        !bgfx::isValid(table_sampler_))
+    {
+        release();
+        return false;
+    }
+    return true;
+}
+void RvtFallback::bind() const
+{
+    constexpr std::array<float, 4> disabled{};
+    bgfx::setUniform(parameters_, disabled.data());
+    if (bgfx::isValid(atlas_))
+    {
+        bgfx::setTexture(8, atlas_sampler_, atlas_);
+        bgfx::setTexture(9, table_sampler_, table_);
+    }
+}
+void RvtFallback::release() noexcept
+{
+    for (auto* texture : {&atlas_, &table_})
+    {
+        if (bgfx::isValid(*texture))
+        {
+            bgfx::destroy(*texture);
+            *texture = BGFX_INVALID_HANDLE;
+        }
+    }
+    for (auto* uniform : {&atlas_sampler_, &table_sampler_, &parameters_})
+    {
+        if (bgfx::isValid(*uniform))
+        {
+            bgfx::destroy(*uniform);
+            *uniform = BGFX_INVALID_HANDLE;
+        }
+    }
+}
+std::uint32_t RvtFallback::resource_count() const noexcept
+{
+    return bgfx::isValid(atlas_) + bgfx::isValid(table_) + bgfx::isValid(atlas_sampler_) +
+           bgfx::isValid(table_sampler_) + bgfx::isValid(parameters_);
 }
 std::uint64_t RvtPass::resident_bytes() const noexcept
 {

@@ -413,6 +413,10 @@ void HdrPostProcessPass::begin_scene(std::uint32_t clear_color, bool depth_prepa
 bgfx::FrameBufferHandle HdrPostProcessPass::scene_framebuffer() const noexcept
 {
     ENGINE_PROFILE_FUNCTION();
+    if (in_place_transparency_)
+    {
+        return bgfx::isValid(specular_) ? in_place_framebuffer_ : framebuffer_;
+    }
     return isolated_depth_ ? isolated_framebuffer_ : final_framebuffer_;
 }
 
@@ -436,7 +440,7 @@ bool HdrPostProcessPass::isolate_opaque_depth(bool enabled)
         {
             return false;
         }
-        const std::array attachments = {scene_color(), transparent_depth_};
+        const std::array attachments = {final_color_, transparent_depth_};
         isolated_framebuffer_ = bgfx::createFrameBuffer(2, attachments.data(), false);
         if (!bgfx::isValid(isolated_framebuffer_))
         {
@@ -449,13 +453,33 @@ bool HdrPostProcessPass::isolate_opaque_depth(bool enabled)
     return true;
 }
 
+bool HdrPostProcessPass::prepare_in_place_transparency(bool enabled)
+{
+    in_place_transparency_ = false;
+    if (!enabled || isolated_depth_ || samples_ != 1 || ssr_enabled_)
+    {
+        return false;
+    }
+    if (bgfx::isValid(specular_) && !bgfx::isValid(in_place_framebuffer_))
+    {
+        const std::array attachments = {color_, depth_};
+        in_place_framebuffer_ = bgfx::createFrameBuffer(2, attachments.data(), false);
+        if (!bgfx::isValid(in_place_framebuffer_))
+        {
+            return false;
+        }
+    }
+    in_place_transparency_ = true;
+    return true;
+}
+
 void HdrPostProcessPass::begin_transparency(bgfx::TextureHandle frozen_scene, const float* view,
                                             const float* projection)
 {
     ENGINE_PROFILE_ZONE("Render.transparentSceneCopySubmit");
-    bgfx::setViewName(scene_copy_view, "Freeze opaque scene for refraction");
-    if (samples_ == 1)
+    if (!in_place_transparency_ && samples_ == 1)
     {
+        bgfx::setViewName(scene_copy_view, "Freeze opaque scene for refraction");
         // A previous multisampled frame may have attached this view to its old target.
         bgfx::setViewFrameBuffer(scene_copy_view, BGFX_INVALID_HANDLE);
         if (isolated_depth_)
@@ -466,7 +490,7 @@ void HdrPostProcessPass::begin_transparency(bgfx::TextureHandle frozen_scene, co
         bgfx::blit(scene_copy_view, bgfx::TextureRegion{.handle = scene_color()},
                    bgfx::TextureRegion{.handle = frozen_scene});
     }
-    else
+    else if (!in_place_transparency_)
     {
         // A blit only writes a texture's resolved image, not its multisample attachment.
         // Populate every color sample through a draw, preserving the opaque MSAA depth.
@@ -612,6 +636,7 @@ std::uint32_t HdrPostProcessPass::resource_count() const noexcept
                           static_cast<std::uint32_t>(bgfx::isValid(specular_)) +
                           static_cast<std::uint32_t>(bgfx::isValid(final_color_)) +
                           static_cast<std::uint32_t>(bgfx::isValid(final_framebuffer_)) +
+                          static_cast<std::uint32_t>(bgfx::isValid(in_place_framebuffer_)) +
                           static_cast<std::uint32_t>(bgfx::isValid(transparent_depth_)) +
                           static_cast<std::uint32_t>(bgfx::isValid(isolated_framebuffer_)) +
                           static_cast<std::uint32_t>(bgfx::isValid(depth_)) +
@@ -664,6 +689,14 @@ void HdrPostProcessPass::release_targets() noexcept
     release_bloom();
     ++allocation_revision_;
     isolated_depth_ = false;
+    in_place_transparency_ = false;
+    if (bgfx::isValid(in_place_framebuffer_))
+    {
+        bgfx::setViewFrameBuffer(transparent_view, BGFX_INVALID_HANDLE);
+        bgfx::setViewFrameBuffer(extension_view, BGFX_INVALID_HANDLE);
+        bgfx::destroy(in_place_framebuffer_);
+        in_place_framebuffer_ = BGFX_INVALID_HANDLE;
+    }
     if (bgfx::isValid(isolated_framebuffer_))
     {
         bgfx::destroy(isolated_framebuffer_);

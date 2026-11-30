@@ -9,8 +9,10 @@
 #include "runtime/scene/material.hpp"
 
 #include "fs_cube_depth.bin.h"
+#include "fs_cube_pbr_forward.bin.h"
 #include "fs_cube_pbr_opaque.bin.h"
 #include "fs_cube_pbr_opaque_emission_array.bin.h"
+#include "fs_cube_pbr_standard.bin.h"
 #include "fs_cube_pbr_sun.bin.h"
 #include "fs_cube_pbr_sun_emission_array.bin.h"
 #include "fs_shadow_solid.bin.h"
@@ -54,6 +56,14 @@ GpuProgram::GpuProgram(GpuProgram&& other) noexcept
       pbr_opaque_program(
           std::exchange(other.pbr_opaque_program, bgfx::ProgramHandle{bgfx::kInvalidHandle})),
       instanced_pbr_opaque_program(std::exchange(other.instanced_pbr_opaque_program,
+                                                 bgfx::ProgramHandle{bgfx::kInvalidHandle})),
+      pbr_standard_program(
+          std::exchange(other.pbr_standard_program, bgfx::ProgramHandle{bgfx::kInvalidHandle})),
+      instanced_pbr_standard_program(std::exchange(other.instanced_pbr_standard_program,
+                                                   bgfx::ProgramHandle{bgfx::kInvalidHandle})),
+      pbr_forward_program(
+          std::exchange(other.pbr_forward_program, bgfx::ProgramHandle{bgfx::kInvalidHandle})),
+      instanced_pbr_forward_program(std::exchange(other.instanced_pbr_forward_program,
                                                  bgfx::ProgramHandle{bgfx::kInvalidHandle})),
       surface_shader(std::exchange(other.surface_shader, bgfx::ShaderHandle{bgfx::kInvalidHandle})),
       surface_program(
@@ -103,6 +113,16 @@ GpuProgram& GpuProgram::operator=(GpuProgram&& other) noexcept
             std::exchange(other.pbr_opaque_program, bgfx::ProgramHandle{bgfx::kInvalidHandle});
         instanced_pbr_opaque_program = std::exchange(other.instanced_pbr_opaque_program,
                                                     bgfx::ProgramHandle{bgfx::kInvalidHandle});
+        pbr_standard_program =
+            std::exchange(other.pbr_standard_program, bgfx::ProgramHandle{bgfx::kInvalidHandle});
+        instanced_pbr_standard_program =
+            std::exchange(other.instanced_pbr_standard_program,
+                          bgfx::ProgramHandle{bgfx::kInvalidHandle});
+        pbr_forward_program =
+            std::exchange(other.pbr_forward_program, bgfx::ProgramHandle{bgfx::kInvalidHandle});
+        instanced_pbr_forward_program =
+            std::exchange(other.instanced_pbr_forward_program,
+                          bgfx::ProgramHandle{bgfx::kInvalidHandle});
         surface_shader =
             std::exchange(other.surface_shader, bgfx::ShaderHandle{bgfx::kInvalidHandle});
         surface_program =
@@ -236,23 +256,34 @@ bool GpuProgram::create(const schema::ShaderDataT& shader)
                                    ? bgfx::copy(fs_cube_pbr_sun_emission_array,
                                                 sizeof(fs_cube_pbr_sun_emission_array))
                                    : bgfx::copy(fs_cube_pbr_sun, sizeof(fs_cube_pbr_sun));
-        const auto sun_shader = bgfx::createShader(sun_code);
-        if (bgfx::isValid(sun_shader))
+        // Backends that reject a specialization continue to use the general program.
+        const auto link_variant = [&](const bgfx::Memory* code, bgfx::ProgramHandle& regular,
+                                      bgfx::ProgramHandle& instanced)
         {
-            single_sun_program = bgfx::createProgram(vertex_shader, sun_shader);
-            if (bgfx::isValid(instanced_vertex_shader))
+            const auto fragment = bgfx::createShader(code);
+            if (!bgfx::isValid(fragment))
             {
-                instanced_single_sun_program = bgfx::createProgram(instanced_vertex_shader,
-                                                                   sun_shader);
+                return;
             }
-            bgfx::destroy(sun_shader);
-        }
-        // A backend may reject optional programs. Use the general program for both draw paths.
-        if (bgfx::isValid(single_sun_program) && bgfx::isValid(instanced_vertex_shader) &&
-            !bgfx::isValid(instanced_single_sun_program))
+            regular = bgfx::createProgram(vertex_shader, fragment);
+            if (bgfx::isValid(regular) && bgfx::isValid(instanced_vertex_shader))
+            {
+                instanced = bgfx::createProgram(instanced_vertex_shader, fragment);
+                if (!bgfx::isValid(instanced))
+                {
+                    bgfx::destroy(regular);
+                    regular = BGFX_INVALID_HANDLE;
+                }
+            }
+            bgfx::destroy(fragment);
+        };
+        link_variant(sun_code, single_sun_program, instanced_single_sun_program);
+        if (!emission_array)
         {
-            bgfx::destroy(single_sun_program);
-            single_sun_program = BGFX_INVALID_HANDLE;
+            link_variant(bgfx::copy(fs_cube_pbr_standard, sizeof(fs_cube_pbr_standard)),
+                         pbr_standard_program, instanced_pbr_standard_program);
+            link_variant(bgfx::copy(fs_cube_pbr_forward, sizeof(fs_cube_pbr_forward)),
+                         pbr_forward_program, instanced_pbr_forward_program);
         }
         // These shaders use the same position transforms as the built-in PBR vertices.
         const auto solid_fragment =
@@ -533,7 +564,9 @@ void GpuProgram::release() noexcept
     for (auto* handle : {&depth_program, &instanced_depth_program, &solid_depth_program,
                          &instanced_solid_depth_program, &pbr_opaque_program,
                          &instanced_pbr_opaque_program, &single_sun_program,
-                         &instanced_single_sun_program})
+                         &instanced_single_sun_program, &pbr_standard_program,
+                         &instanced_pbr_standard_program, &pbr_forward_program,
+                         &instanced_pbr_forward_program})
     {
         if (bgfx::isValid(*handle))
         {

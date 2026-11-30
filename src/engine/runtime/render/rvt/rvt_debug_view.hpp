@@ -2,6 +2,7 @@
 
 #include "runtime/performance/function_profile.hpp"
 #include "runtime/render/rvt.hpp"
+#include "runtime/render/rvt/rvt_pass.hpp"
 #include "runtime/resource/resource_reference.hpp"
 #include <bgfx/bgfx.h>
 namespace engine
@@ -10,7 +11,6 @@ class FontSystem;
 namespace render_detail
 {
 class FrameOutput;
-class RvtPass;
 class RvtDebugView final
 {
 public:
@@ -26,6 +26,7 @@ public:
 
 private:
     FontSystem& fonts_;
+    RvtFallback fallback_;
     ResourceReference font_, shader_;
     std::unique_ptr<ResourceLoad> font_pending_, shader_pending_;
     bgfx::ProgramHandle program_ = BGFX_INVALID_HANDLE;

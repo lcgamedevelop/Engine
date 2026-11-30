@@ -233,6 +233,8 @@ ComponentStorage、NodeRuntime 与 WorldTransform 引用[场景 ECS 列](ecs-sce
 
 `GpuProgram` 拥有随引擎目标预编译的内置不透明 PBR 颜色程序及对应实例程序。在准备材质绑定时，用完整有效参数判断是否为不透明混合、金属度／粗糙度模型、普通 UV 采样。匹配时在主相机和镜像相机的不透明颜色通道使用特化程序。该程序编入普通 UV 采样，烘焙标志恒为零。材质求值与环境光使用绑定已确认的光照模式。直接光沿用通用代码的材质条件与计算顺序。材质修改后随原槽重建流程重新选择。[Filament 的材质常量与变体](https://github.com/google/filament/blob/414602be0e255ac0045d684d7dd5299d760d0de5/docs/Materials.md.html#general-constants) · [Apple 的 Shader 常量特化说明](https://developer.apple.com/videos/play/wwdc2023/10127/?time=253)
 
+常规级联阴影的不透明 PBR 变体保留完整的材质采样、聚簇灯光、光照贴图和探针。在无局部阴影、无需接收虚拟阴影与 RVT 的批次可选用该变体，由同一着色代码编译并省去这些通道的读取。条件变化时逐批切回完整程序。单方向光与最多两盏无阴影局部灯可在没有 IBL、探针、光照贴图或 AO 的实心材质批次直接读取视图常量，使用相同的材质、灯光衰减和级联阴影计算。
+
 深度、阴影、材质表面预通道与烘焙使用各自的程序。通用烘焙程序通过视图常量启用烘焙输出。相机颜色与烘焙通道共用材质采样、裁切和光照实现，按所属通道分别输出。
 
 不透明相机变体的金属度／粗糙度表面求值在编译时省去 Specular-Glossiness 贴图采样。金属度和基础色决定反射率，直接光和环境反射沿用现行计算。`GpuProgram` 创建时合并相机片元程序、普通顶点程序和实例顶点程序的反射输入，在提交该相机变体时只绑定对应材质输入。材质定义及其他绘制的绑定由所有程序的输入共同校验。[Khronos 的材质工作流](https://github.com/KhronosGroup/glTF-Tutorials/blob/main/gltfTutorial/gltfTutorial_010_Materials.md)

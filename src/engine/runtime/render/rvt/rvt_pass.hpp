@@ -9,6 +9,25 @@
 
 namespace engine::render_detail
 {
+// Valid 2D-array and 2D bindings for programs that statically sample the optional cache.
+class RvtFallback final
+{
+public:
+    RvtFallback() = default;
+    ~RvtFallback() noexcept;
+    RvtFallback(const RvtFallback&) = delete;
+    RvtFallback& operator=(const RvtFallback&) = delete;
+    [[nodiscard]] bool prepare();
+    void bind() const;
+    void release() noexcept;
+    [[nodiscard]] std::uint32_t resource_count() const noexcept;
+
+private:
+    bgfx::TextureHandle atlas_ = BGFX_INVALID_HANDLE, table_ = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle atlas_sampler_ = BGFX_INVALID_HANDLE, table_sampler_ = BGFX_INVALID_HANDLE;
+    bgfx::UniformHandle parameters_ = BGFX_INVALID_HANDLE;
+};
+
 // Owns GPU content only. Allocation/demand policy remains in VirtualTextureCache.
 class RvtPass final
 {
@@ -18,7 +37,6 @@ public:
     [[nodiscard]] bool prepare_pages(VirtualTextureCache& cache, const RenderFrameData& sources);
     void invalidate_sources(VirtualTextureCache& cache, const RenderFrameData& sources);
     void bind(bool receiver, const Vec3& origin) const;
-    static void bind_disabled();
     void release_gpu() noexcept;
     [[nodiscard]] bool available() const noexcept
     {
