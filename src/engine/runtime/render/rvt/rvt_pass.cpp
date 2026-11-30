@@ -378,7 +378,8 @@ bool RvtPass::draw_page(const RvtPage& page, const Bounds3& area, bgfx::ViewId i
         {
             const auto& material =
                 mesh->gpu->materials[submeshes.empty() ? 0 : submeshes[slot].material_slot()];
-            if (!material.program->bind_material(material, {}, false))
+            if (!material.program->bind_material(material, {}, false,
+                                                 GpuProgram::MaterialPass::rvt))
             {
                 return false;
             }

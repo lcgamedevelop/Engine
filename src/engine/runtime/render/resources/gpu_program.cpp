@@ -314,19 +314,31 @@ bool GpuProgram::create(const schema::ShaderDataT& shader)
         }
     }
     // 反射与定义双向匹配，避免遗漏参数继承上一对象的 uniform 值。
-    std::vector<bgfx::UniformInfo> reflected;
-    std::vector<std::string> opaque_inputs;
-    for (auto stage : {vertex_shader, fragment_shader, surface_shader, instanced_vertex_shader,
-                       rvt_shader, depth_shader, pbr_opaque_shader})
+    struct ReflectedInput
+    {
+        bgfx::UniformInfo info;
+        std::uint8_t passes;
+    };
+    std::vector<ReflectedInput> reflected;
+    const auto mask = [](MaterialPass pass) { return static_cast<std::uint8_t>(pass); };
+    const std::uint8_t all_passes = mask(MaterialPass::color) | mask(MaterialPass::pbr_opaque) |
+                                    mask(MaterialPass::surface) | mask(MaterialPass::depth) |
+                                    mask(MaterialPass::rvt);
+    const std::pair<bgfx::ShaderHandle, std::uint8_t> stages[]{
+        {vertex_shader, all_passes},
+        {instanced_vertex_shader, all_passes},
+        {fragment_shader, mask(MaterialPass::color)},
+        {pbr_opaque_shader, mask(MaterialPass::pbr_opaque)},
+        {surface_shader, mask(MaterialPass::surface)},
+        {depth_shader, mask(MaterialPass::depth)},
+        {rvt_shader, mask(MaterialPass::rvt)},
+    };
+    for (const auto& [stage, passes] : stages)
     {
         if (!bgfx::isValid(stage))
         {
             continue;
         }
-        const bool opaque_stage = builtin_pbr &&
-                                  (stage.idx == pbr_opaque_shader.idx ||
-                                   stage.idx == vertex_shader.idx ||
-                                   stage.idx == instanced_vertex_shader.idx);
         const auto count = bgfx::getShaderUniforms(stage);
         std::vector<bgfx::UniformHandle> handles(count);
         bgfx::getShaderUniforms(stage, handles.data(), count);
@@ -404,27 +416,21 @@ bool GpuProgram::create(const schema::ShaderDataT& shader)
                              path.c_str());
                 return false;
             }
-            reflected.push_back(info);
-            if (opaque_stage)
-            {
-                opaque_inputs.emplace_back(name);
-            }
+            reflected.push_back({info, passes});
         }
     }
-    const auto declared = [&reflected](const std::string& name)
+    const auto material_passes = [&reflected](std::string_view name)
     {
         ENGINE_PROFILE_FUNCTION_PROBE();
-        return std::any_of(reflected.begin(), reflected.end(),
-                           [&name](const auto& info)
-                           {
-                               ENGINE_PROFILE_FUNCTION_PROBE();
-                               return name == info.name;
-                           });
-    };
-    const auto used_by_pbr_opaque = [&opaque_inputs](std::string_view name)
-    {
-        ENGINE_PROFILE_FUNCTION_PROBE();
-        return std::ranges::find(opaque_inputs, name) != opaque_inputs.end();
+        std::uint8_t passes = 0;
+        for (const auto& input : reflected)
+        {
+            if (name == input.info.name)
+            {
+                passes |= input.passes;
+            }
+        }
+        return passes;
     };
     for (const auto& parameter : shader.parameters)
     {
@@ -436,7 +442,8 @@ bool GpuProgram::create(const schema::ShaderDataT& shader)
         {
             continue;
         }
-        if (!declared(parameter->uniform_name))
+        const auto passes = material_passes(parameter->uniform_name);
+        if (passes == 0)
         {
             SDL_LogError(SDL_LOG_CATEGORY_RENDER,
                          "Shader parameter %s has no reflected uniform in %s",
@@ -445,7 +452,7 @@ bool GpuProgram::create(const schema::ShaderDataT& shader)
         }
         GpuUniform uniform;
         uniform.name = parameter->uniform_name;
-        uniform.used_by_pbr_opaque = used_by_pbr_opaque(uniform.name);
+        uniform.material_passes = passes;
         uniform.handle = bgfx::createUniform(uniform.name.c_str(), bgfx::UniformType::Vec4);
         uniforms.push_back(std::move(uniform));
         if (!bgfx::isValid(uniforms.back().handle))
@@ -455,8 +462,8 @@ bool GpuProgram::create(const schema::ShaderDataT& shader)
     }
     for (const auto& item : shader.samplers)
     {
-        if (!declared(item->uniform_name) ||
-            item->stage >= bgfx::getCaps()->limits.maxTextureSamplers ||
+        const auto passes = material_passes(item->uniform_name);
+        if (passes == 0 || item->stage >= bgfx::getCaps()->limits.maxTextureSamplers ||
             (item->source == schema::ShaderTextureSource::resource
                  ? item->stage > 4
                  : item->stage != (item->source == schema::ShaderTextureSource::scene_color   ? 9
@@ -470,7 +477,9 @@ bool GpuProgram::create(const schema::ShaderDataT& shader)
         sampler.uniform_name = item->uniform_name;
         sampler.stage = item->stage;
         sampler.source = item->source;
-        sampler.used_by_pbr_opaque = used_by_pbr_opaque(sampler.uniform_name);
+        // Frame inputs share slots 8-10 with RVT and VSM. Keep their view overrides.
+        sampler.material_passes =
+            item->source == schema::ShaderTextureSource::resource ? passes : all_passes;
         sampler.handle =
             bgfx::createUniform(item->uniform_name.c_str(), bgfx::UniformType::Sampler);
         samplers.push_back(std::move(sampler));
@@ -795,7 +804,7 @@ bool GpuProgram::prepare_material(const Material& material, const TextureTable& 
 
 bool GpuProgram::bind_material(const MaterialBinding& material,
                                std::span<const bgfx::TextureHandle> frame_textures,
-                               bool max_anisotropy, bool pbr_opaque) const
+                               bool max_anisotropy, MaterialPass pass) const
 {
     ENGINE_PROFILE_FUNCTION();
     if (material.program != this || material.values.size() != uniforms.size() ||
@@ -803,10 +812,11 @@ bool GpuProgram::bind_material(const MaterialBinding& material,
     {
         return false;
     }
+    const auto pass_mask = static_cast<std::uint8_t>(pass);
     for (std::size_t index = 0; index < uniforms.size(); ++index)
     {
         const auto& uniform = uniforms[index];
-        if (!pbr_opaque || uniform.used_by_pbr_opaque)
+        if ((uniform.material_passes & pass_mask) != 0)
         {
             bgfx::setUniform(uniform.handle, material.values[index].data());
         }
@@ -814,7 +824,7 @@ bool GpuProgram::bind_material(const MaterialBinding& material,
     for (std::size_t index = 0; index < samplers.size(); ++index)
     {
         const auto& sampler = samplers[index];
-        if (pbr_opaque && !sampler.used_by_pbr_opaque)
+        if ((sampler.material_passes & pass_mask) == 0)
         {
             continue;
         }

@@ -1043,14 +1043,17 @@ int test()
         return 1;
     }
     const auto& caps = *bgfx::getCaps();
-    if ((caps.supported & BGFX_CAPS_COMPUTE) && caps.limits.maxComputeBindings >= 8 &&
-        caps.limits.maxTextureLayers >= 4)
+    const bool supports_ao = (caps.supported & BGFX_CAPS_COMPUTE) &&
+                             caps.limits.maxComputeBindings >= 8 &&
+                             caps.limits.maxTextureLayers >= 4;
+    if (supports_ao)
     {
         screen_effects.ao_enabled = true;
         SceneCaptureImage first_ao, reused_ao;
         if (!post.set_settings(screen_effects) || !frames(window, renderer, 1) ||
-            !expect(has_view(render_detail::ambient_occlusion_depth_view),
-                    "Enabling AO renders its initial scene depth") ||
+            !expect(has_view(render_detail::ambient_occlusion_depth_view) &&
+                        !has_view(render_detail::surface_view),
+                    "AO alone submits shared scene depth without material surfaces") ||
             !capture(window, renderer, first_ao, ssr_stats) ||
             !expect(!has_view(render_detail::ambient_occlusion_depth_view),
                     "Stable AO imports scene depth with SSR disabled") ||
@@ -1146,8 +1149,7 @@ int test()
             return 1;
         }
     }
-    if ((caps.supported & BGFX_CAPS_COMPUTE) && caps.limits.maxComputeBindings >= 8 &&
-        caps.limits.maxTextureLayers >= 4)
+    if (supports_ao)
     {
         screen_effects.ao_enabled = true;
         const auto radius = screen_effects.ao_radius;
