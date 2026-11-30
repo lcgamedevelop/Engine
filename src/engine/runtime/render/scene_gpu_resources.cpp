@@ -73,6 +73,7 @@ bool RenderSystem::SceneGpuResources::initialize()
     shadow_settings =
         bgfx::createUniform("u_shadow_settings", bgfx::UniformFreq::View, bgfx::UniformType::Vec4);
     shadow_sampler = bgfx::createUniform("s_shadow_map", bgfx::UniformType::Sampler);
+    virtual_shadow_sampler = bgfx::createUniform("s_virtual_shadow", bgfx::UniformType::Sampler);
     ibl_params =
         bgfx::createUniform("u_ibl_params", bgfx::UniformFreq::View, bgfx::UniformType::Vec4);
     ibl_irradiance_sampler = bgfx::createUniform("s_ibl_irradiance", bgfx::UniformType::Sampler);
@@ -108,6 +109,7 @@ bool RenderSystem::SceneGpuResources::initialize()
                          shadow_params,
                          shadow_settings,
                          shadow_sampler,
+                         virtual_shadow_sampler,
                          ibl_params,
                          ibl_irradiance_sampler,
                          ibl_prefilter_sampler,
@@ -134,7 +136,7 @@ bool RenderSystem::SceneGpuResources::initialize()
                                                 bgfx::copy(black_cube.data(), sizeof(black_cube)));
     ibl_lut_fallback = bgfx::createTexture2D(1, 1, false, 1, bgfx::TextureFormat::RGBA8, ibl_flags,
                                              bgfx::copy(black_cube.data(), sizeof(std::uint32_t)));
-    if (!bgfx::isValid(shadow_fallback) || !bgfx::isValid(ibl_cube_fallback) ||
+    if (!rvt_fallback.prepare() || !bgfx::isValid(shadow_fallback) || !bgfx::isValid(ibl_cube_fallback) ||
         !bgfx::isValid(ibl_lut_fallback) ||
         bgfx::getCaps()->limits.maxTextureSamplers <= render_detail::shadow_sampler_stage)
     {
@@ -212,6 +214,7 @@ void RenderSystem::SceneGpuResources::release() noexcept
                          shadow_params,
                          shadow_settings,
                          shadow_sampler,
+                         virtual_shadow_sampler,
                          ibl_params,
                          ibl_irradiance_sampler,
                          ibl_prefilter_sampler,
@@ -252,6 +255,8 @@ void RenderSystem::SceneGpuResources::release() noexcept
     shadow_params = BGFX_INVALID_HANDLE;
     shadow_settings = BGFX_INVALID_HANDLE;
     shadow_sampler = BGFX_INVALID_HANDLE;
+    virtual_shadow_sampler = BGFX_INVALID_HANDLE;
+    rvt_fallback.release();
     shadow_fallback = BGFX_INVALID_HANDLE;
     ibl_params = BGFX_INVALID_HANDLE;
     ibl_irradiance_sampler = BGFX_INVALID_HANDLE;
@@ -301,6 +306,8 @@ std::uint32_t RenderSystem::SceneGpuResources::resource_count() const noexcept
                           static_cast<std::uint32_t>(bgfx::isValid(shadow_params)) +
                           static_cast<std::uint32_t>(bgfx::isValid(shadow_settings)) +
                           static_cast<std::uint32_t>(bgfx::isValid(shadow_sampler)) +
+                          static_cast<std::uint32_t>(bgfx::isValid(virtual_shadow_sampler)) +
+                          rvt_fallback.resource_count() +
                           static_cast<std::uint32_t>(bgfx::isValid(shadow_fallback)) +
                           static_cast<std::uint32_t>(bgfx::isValid(ibl_params)) +
                           static_cast<std::uint32_t>(bgfx::isValid(ibl_irradiance_sampler)) +

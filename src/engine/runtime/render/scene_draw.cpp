@@ -579,6 +579,25 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                 // The built-in opaque variant declares no scene color, depth or planar inputs.
                 avoided_uniform_bytes += 20 * sizeof(float);
             }
+            const bool virtual_shadow = virtual_shadow_view && !material.frame_textures;
+            if (!coverage_depth && !single_sun)
+            {
+                if (draw.rvt && draw.rvt->available() && bgfx::isValid(program->rvt_program) &&
+                    !material.frame_textures)
+                {
+                    draw.rvt->bind(mesh.rvt_role == schema::RvtRole::reader ||
+                                       mesh.rvt_role == schema::RvtRole::writer_reader,
+                                   draw.world_origin);
+                }
+                else
+                {
+                    rvt_fallback.bind();
+                }
+                if (forward_inputs && !virtual_shadow)
+                {
+                    bgfx::setTexture(10, virtual_shadow_sampler, shadow_fallback);
+                }
+            }
             if (!solid_depth &&
                 !program->bind_material(material, frame_textures, draw.max_anisotropy,
                                         material_pass))
@@ -587,17 +606,6 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
             }
             if (!coverage_depth)
             {
-                if (!single_sun && draw.rvt && bgfx::isValid(program->rvt_program) &&
-                    !material.frame_textures)
-                {
-                    draw.rvt->bind(mesh.rvt_role == schema::RvtRole::reader ||
-                                       mesh.rvt_role == schema::RvtRole::writer_reader,
-                                   draw.world_origin);
-                }
-                else if (!single_sun)
-                {
-                    render_detail::RvtPass::bind_disabled();
-                }
                 const float surface_value[]{material.cull != schema::CullMode::back ? 1.0F : 0.0F,
                                             static_cast<float>(material.blend), 0, 0};
                 bgfx::setUniform(surface, surface_value);
@@ -619,7 +627,6 @@ bool RenderSystem::SceneGpuResources::draw_meshes(const render_detail::RenderFra
                 const auto shadow_texture = targets().shadow.texture();
                 bgfx::setTexture(render_detail::shadow_sampler_stage, shadow_sampler,
                                  bgfx::isValid(shadow_texture) ? shadow_texture : shadow_fallback);
-                const bool virtual_shadow = virtual_shadow_view && !material.frame_textures;
                 const bool depth_ranges = virtual_shadow && !item.has_lightmap &&
                                           bgfx::isValid(program->depth_program) &&
                                           bgfx::isValid(draw.vsm.depth_ranges);
