@@ -51,19 +51,25 @@ void mark_receivers(uvec4 pages)
         return;
     }
 
+    uint pending[4];
+    pending[0] = pages.x;
+    pending[1] = pages.y;
+    pending[2] = pages.z;
+    pending[3] = pages.w;
+
     for (int lane = 0; lane < 4; ++lane)
     {
-        uint page = pages[lane];
+        uint page = pending[lane];
         if (page == invalid_receiver_page) continue;
         uint word = page / 32u;
         uint mask = 1u << (page % 32u);
         for (int neighbor = lane + 1; neighbor < 4; ++neighbor)
         {
-            uint neighbor_page = pages[neighbor];
+            uint neighbor_page = pending[neighbor];
             if (neighbor_page != invalid_receiver_page && neighbor_page / 32u == word)
             {
                 mask |= 1u << (neighbor_page % 32u);
-                pages[neighbor] = invalid_receiver_page;
+                pending[neighbor] = invalid_receiver_page;
             }
         }
         mark_demand(word, mask);
@@ -77,7 +83,7 @@ void main()
     uvec4 pages = uvec4(receiver_page(pixel), receiver_page(pixel + vec2(1.0, 0.0)),
                        receiver_page(pixel + vec2(0.0, 1.0)),
                        receiver_page(pixel + vec2(1.0, 1.0)));
-    bool leader = all(equal(gl_LocalInvocationID.xy, uvec2(0u)));
+    bool leader = all(equal(gl_LocalInvocationID.xy, uvec2(0u, 0u)));
     if (leader)
     {
         group_word = min(min(pages.x, pages.y), min(pages.z, pages.w)) / 32u;

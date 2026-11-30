@@ -12,11 +12,11 @@ const int vsm_first_clipmap = 6;
 // Only the receiver's page entry varies by address in the clustered light buffer.
 uniform vec4 u_vsm_layout;
 
-const uint vsm_origin_bits = 14u;
-const uint vsm_origin_mask = (1u << vsm_origin_bits) - 1u;
-const uint vsm_page_resident = 1u << 28u;
-const uint vsm_page_planned = 1u << 29u;
-const uint vsm_page_dirty = 1u << 30u;
+CONST(uint vsm_origin_bits) = 14u;
+CONST(uint vsm_origin_mask) = (1u << vsm_origin_bits) - 1u;
+CONST(uint vsm_page_resident) = 1u << 28u;
+CONST(uint vsm_page_planned) = 1u << 29u;
+CONST(uint vsm_page_dirty) = 1u << 30u;
 
 uint vsm_entry(uint address)
 {
