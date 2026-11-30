@@ -4,6 +4,7 @@
 #include "runtime/scene/camera.hpp"
 #include <array>
 #include <bgfx/bgfx.h>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -47,6 +48,9 @@ struct SceneDrawView
     std::uint32_t shadow_light = UINT32_MAX;
     bool single_sun = false;
     std::array<std::array<float, 4>, 2> sun_light{};
+    static constexpr std::size_t forward_light_capacity = 3;
+    bool use_forward_lights = false;
+    std::array<ClusterLight, forward_light_capacity> forward_lights{};
     float shadow_bias = 0;
     float inverse_shadow_size = 0;
     float near_clip = 0.1F;

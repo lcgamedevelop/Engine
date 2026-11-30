@@ -16,7 +16,7 @@
 #include <bgfx_shader.sh>
 #include "pbr_helpers.sh"
 #include "material_helpers.sh"
-#if !defined(ENGINE_PBR_SINGLE_SUN)
+#if !defined(ENGINE_PBR_SINGLE_SUN) && !defined(ENGINE_PBR_STANDARD_SHADOWS)
 #define ENGINE_VSM 1
 #define ENGINE_VSM_DEPTH_RANGES 1
 SAMPLER2D(s_virtual_shadow, 10);
@@ -34,10 +34,12 @@ uniform vec4 u_lighting_params;
 #if defined(ENGINE_PBR_SINGLE_SUN)
 uniform vec4 u_single_sun[2];
 #else
-#include "rvt_surface.sh"
 #include "cluster/lighting.sh"
+#if !defined(ENGINE_PBR_STANDARD_SHADOWS)
+#include "rvt_surface.sh"
 #include "local_shadow_helpers.sh"
 #include "vsm/vsm_fragment.sh"
+#endif
 #endif
 SAMPLER2D(s_ambient_occlusion, 11);
 SAMPLERCUBE(s_ibl_irradiance, 12);
@@ -87,7 +89,7 @@ void main()
     vec3 view_dir = pbr_view_direction(u_camera_position.xyz, v_world_position);
     PbrSurface surface = sample_pbr_surface(v_texcoord0, v_color0, v_world_normal,
                                           v_world_tangent, view_dir);
-#if !defined(ENGINE_PBR_SINGLE_SUN)
+#if !defined(ENGINE_PBR_SINGLE_SUN) && !defined(ENGINE_PBR_STANDARD_SHADOWS)
     apply_rvt(surface,v_world_position,v_world_normal);
 #endif
     vec3 color = surface.base_color.rgb;
@@ -180,7 +182,6 @@ void main()
                               v_world_normal, view_dir, surface.base_color.rgb, surface.metallic,
                               direct_terms, surface.specular_color, surface.smoothness);
 #else
-        float view_depth = max(-mul(u_view, vec4(v_world_position, 1.0)).z, 0.0);
         // Directional lights are global; the cluster list only stores bounded local lights.
         for (uint index = 0u; index < uint(u_cluster_counts.w); ++index)
         {
@@ -190,11 +191,17 @@ void main()
                                   surface.metallic, direct_terms, surface.specular_color,
                                   surface.smoothness);
         }
+#if defined(ENGINE_PBR_FORWARD_LIGHTS)
+        for (uint index = uint(u_cluster_counts.w); index < uint(u_cluster_counts.x); ++index)
+        {
+#else
+        float view_depth = max(-mul(u_view, vec4(v_world_position, 1.0)).z, 0.0);
         uint offset; uint count; bool overflow;
         cluster_range(gl_FragCoord.xy, view_depth, offset, count, overflow);
         for (uint item = 0u; item < count; ++item)
         {
             uint index = cluster_light_index(offset, item, overflow);
+#endif
             ClusterLightData light = load_cluster_light(index);
             color += direct_light(false, index, light, v_world_position, world_dx, world_dy,
                                   surface.normal, v_world_normal, view_dir, surface.base_color.rgb,
@@ -231,7 +238,7 @@ void main()
     }
     float output_alpha = u_surface.y > 0.5 ? surface.base_color.a : (unlit ? 0.0 : 1.0);
     if (u_surface.y > 1.5) color *= output_alpha;
-#if !defined(ENGINE_PBR_SINGLE_SUN)
+#if !defined(ENGINE_PBR_SINGLE_SUN) && !defined(ENGINE_PBR_STANDARD_SHADOWS)
     color = vsm_debug_surface(color, v_world_position);
 #endif
     gl_FragData[0] = vec4(clamp(color, vec3_splat(0.0), vec3_splat(65504.0)), output_alpha);

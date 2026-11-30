@@ -9,11 +9,15 @@
 
 #include "bgfx_compute.sh"
 
+#if defined(ENGINE_PBR_FORWARD_LIGHTS)
+uniform vec4 u_forward_lights[12];
+#else
 BUFFER_RO(b_light_data, vec4, 5);
 BUFFER_RO(b_cluster_indices, uint, 7);
 
 uniform vec4 u_cluster_grid;
 uniform vec4 u_cluster_camera;
+#endif
 // Total lights, cluster capacity, shadow record offset, directional prefix length.
 uniform vec4 u_cluster_counts;
 
@@ -29,13 +33,21 @@ ClusterLightData load_cluster_light(uint index)
 {
     ClusterLightData light;
     int base = int(index) * 4;
+#if defined(ENGINE_PBR_FORWARD_LIGHTS)
+    light.position_range = u_forward_lights[base];
+    light.direction_outer = u_forward_lights[base + 1];
+    light.color_intensity = u_forward_lights[base + 2];
+    light.kind_inner = u_forward_lights[base + 3];
+#else
     light.position_range = b_light_data[base];
     light.direction_outer = b_light_data[base + 1];
     light.color_intensity = b_light_data[base + 2];
     light.kind_inner = b_light_data[base + 3];
+#endif
     return light;
 }
 
+#if !defined(ENGINE_PBR_FORWARD_LIGHTS)
 void cluster_range(vec2 pixel, float view_depth, out uint offset, out uint count,
                    out bool overflow)
 {
@@ -59,5 +71,6 @@ uint cluster_light_index(uint offset, uint ordinal, bool overflow)
     uint pair = b_cluster_indices[offset + ordinal / 2u];
     return (pair >> ((ordinal & 1u) * 16u)) & 0xffffu;
 }
+#endif
 
 #endif

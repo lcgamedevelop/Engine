@@ -143,6 +143,7 @@ struct RenderSystem::SceneGpuResources
     bgfx::UniformHandle shadow_params = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_settings = BGFX_INVALID_HANDLE;
     render_detail::RvtFallback rvt_fallback;
+    bgfx::UniformHandle forward_lights_uniform = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle virtual_shadow_sampler = BGFX_INVALID_HANDLE;
     bgfx::UniformHandle shadow_sampler = BGFX_INVALID_HANDLE;
     bgfx::TextureHandle shadow_fallback = BGFX_INVALID_HANDLE;

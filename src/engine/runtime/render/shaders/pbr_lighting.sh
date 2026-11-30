@@ -68,7 +68,7 @@ vec3 direct_light(
             visibility = shadow_visibility(world_position, world_dx, world_dy);
         }
     }
-#if !defined(ENGINE_PBR_SINGLE_SUN)
+#if !defined(ENGINE_PBR_SINGLE_SUN) && !defined(ENGINE_PBR_STANDARD_SHADOWS)
     if (!directional)
     {
         visibility *= local_shadow_visibility(light, world_position, -light_offset, light_distance);

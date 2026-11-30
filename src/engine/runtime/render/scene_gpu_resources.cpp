@@ -73,6 +73,9 @@ bool RenderSystem::SceneGpuResources::initialize()
     shadow_settings =
         bgfx::createUniform("u_shadow_settings", bgfx::UniformFreq::View, bgfx::UniformType::Vec4);
     shadow_sampler = bgfx::createUniform("s_shadow_map", bgfx::UniformType::Sampler);
+    forward_lights_uniform = bgfx::createUniform(
+        "u_forward_lights", bgfx::UniformFreq::View, bgfx::UniformType::Vec4,
+        4 * render_detail::SceneDrawView::forward_light_capacity);
     virtual_shadow_sampler = bgfx::createUniform("s_virtual_shadow", bgfx::UniformType::Sampler);
     ibl_params =
         bgfx::createUniform("u_ibl_params", bgfx::UniformFreq::View, bgfx::UniformType::Vec4);
@@ -110,6 +113,7 @@ bool RenderSystem::SceneGpuResources::initialize()
                          shadow_settings,
                          shadow_sampler,
                          virtual_shadow_sampler,
+                         forward_lights_uniform,
                          ibl_params,
                          ibl_irradiance_sampler,
                          ibl_prefilter_sampler,
@@ -215,6 +219,7 @@ void RenderSystem::SceneGpuResources::release() noexcept
                          shadow_settings,
                          shadow_sampler,
                          virtual_shadow_sampler,
+                         forward_lights_uniform,
                          ibl_params,
                          ibl_irradiance_sampler,
                          ibl_prefilter_sampler,
@@ -256,6 +261,7 @@ void RenderSystem::SceneGpuResources::release() noexcept
     shadow_settings = BGFX_INVALID_HANDLE;
     shadow_sampler = BGFX_INVALID_HANDLE;
     virtual_shadow_sampler = BGFX_INVALID_HANDLE;
+    forward_lights_uniform = BGFX_INVALID_HANDLE;
     rvt_fallback.release();
     shadow_fallback = BGFX_INVALID_HANDLE;
     ibl_params = BGFX_INVALID_HANDLE;
@@ -307,6 +313,7 @@ std::uint32_t RenderSystem::SceneGpuResources::resource_count() const noexcept
                           static_cast<std::uint32_t>(bgfx::isValid(shadow_settings)) +
                           static_cast<std::uint32_t>(bgfx::isValid(shadow_sampler)) +
                           static_cast<std::uint32_t>(bgfx::isValid(virtual_shadow_sampler)) +
+                          static_cast<std::uint32_t>(bgfx::isValid(forward_lights_uniform)) +
                           rvt_fallback.resource_count() +
                           static_cast<std::uint32_t>(bgfx::isValid(shadow_fallback)) +
                           static_cast<std::uint32_t>(bgfx::isValid(ibl_params)) +
@@ -389,6 +396,10 @@ std::uint32_t RenderSystem::SceneGpuResources::resource_count() const noexcept
                  static_cast<std::uint32_t>(bgfx::isValid(program.single_sun_program)) +
                  static_cast<std::uint32_t>(bgfx::isValid(program.instanced_single_sun_program)) +
                  static_cast<std::uint32_t>(bgfx::isValid(program.pbr_opaque_program)) +
+                 static_cast<std::uint32_t>(bgfx::isValid(program.pbr_standard_program)) +
+                 static_cast<std::uint32_t>(bgfx::isValid(program.instanced_pbr_standard_program)) +
+                 static_cast<std::uint32_t>(bgfx::isValid(program.pbr_forward_program)) +
+                 static_cast<std::uint32_t>(bgfx::isValid(program.instanced_pbr_forward_program)) +
                  static_cast<std::uint32_t>(bgfx::isValid(program.instanced_pbr_opaque_program)) +
                  static_cast<std::uint32_t>(bgfx::isValid(program.surface_shader)) +
                  static_cast<std::uint32_t>(bgfx::isValid(program.surface_program)) +

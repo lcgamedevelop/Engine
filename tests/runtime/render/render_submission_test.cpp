@@ -1071,6 +1071,26 @@ int test()
     {
         return 1;
     }
+    auto local_node = scene->create_node("Unshadowed forward point light");
+    auto local = local_node.add_component<Light>();
+    LightSettings local_settings;
+    local_settings.kind = schema::LightKind::point;
+    local_settings.range = 8;
+    local_settings.intensity = 12;
+    TransformSettings local_pose;
+    local_pose.position = {-2, -1, 2};
+    SceneCaptureImage forward_lights, clustered_lights;
+    if (!local || !local_node.get_component<Transform>().set_settings(local_pose) ||
+        !local.set_settings(local_settings) || !capture(window, renderer, forward_lights, ssr_stats) ||
+        !expect(forward_lights.rgba != instanced.rgba, "The local light contributes to the image") ||
+        !first_material.set_float("alphaCutoff", .1F) ||
+        !capture(window, renderer, clustered_lights, ssr_stats) ||
+        !pixels(forward_lights, clustered_lights,
+                "A small forward light set preserves clustered HDR shading") ||
+        !first_material.set_float("alphaCutoff", 0) || !scene->destroy_node(local_node.id()))
+    {
+        return 1;
+    }
     const auto& caps = *bgfx::getCaps();
     const bool supports_ao = (caps.supported & BGFX_CAPS_COMPUTE) &&
                              caps.limits.maxComputeBindings >= 8 &&
