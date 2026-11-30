@@ -333,7 +333,23 @@ bool check()
     {
         return false;
     }
-    if (!root.set_enabled(false) || !root.set_visible(false))
+    unsigned hierarchy_changes = 0;
+    auto observer = flecs::world(world.native_world()).observer()
+                        .with<ecs_detail::NodeRuntime>()
+                        .event<Node>()
+                        .run([&](flecs::iter& it)
+                        {
+                            while (it.next())
+                            {
+                                hierarchy_changes += it.count();
+                            }
+                        });
+    const bool flags_updated = root.set_enabled(true) && root.set_visible(true) &&
+                               root.set_enabled(false) && root.set_visible(false) &&
+                               root.set_enabled(false) && root.set_visible(false);
+    observer.destruct();
+    if (!expect(flags_updated && hierarchy_changes == 2,
+                "only changed flags notify observers of a hierarchy update"))
     {
         return false;
     }

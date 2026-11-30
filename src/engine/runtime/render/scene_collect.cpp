@@ -431,7 +431,7 @@ bool RenderSystem::SceneGpuResources::collect_view(const render_detail::RenderFr
         const auto* data = mesh.data;
         render_detail::ViewDrawList::Item item;
         item.mesh = index;
-        item.geometry = gpu.geometry.get();
+        auto* geometry = gpu.geometry.get();
         item.lightmap = draw.capture ? ibl_lut_fallback : mesh.lightmap;
         item.has_lightmap = !draw.capture && mesh.has_lightmap;
         item.has_probe = !draw.capture && mesh.has_probe;
@@ -446,13 +446,14 @@ bool RenderSystem::SceneGpuResources::collect_view(const render_detail::RenderFr
                     item.has_lightmap = true;
                     if (capture_meshes[entry])
                     {
-                        item.geometry = capture_meshes[entry].get();
+                        geometry = capture_meshes[entry].get();
                         data = draw.capture->indirect[entry].mesh.get();
                     }
                     break;
                 }
             }
         }
+        item.geometry = geometry;
         if (!draw.capture && mesh.any_opaque)
         {
             const auto observer =
@@ -500,7 +501,8 @@ bool RenderSystem::SceneGpuResources::collect_view(const render_detail::RenderFr
             ++stats.culled_meshes;
             continue;
         }
-        const auto collect = [&](std::uint32_t first, std::uint32_t count, std::size_t slot)
+        const auto collect = [&](std::uint32_t first, std::uint32_t count, std::size_t slot,
+                                 std::size_t submesh)
         {
             ENGINE_PROFILE_FUNCTION_PROBE();
             if (slot >= gpu.materials.size() || !gpu.materials[slot].program)
@@ -523,26 +525,8 @@ bool RenderSystem::SceneGpuResources::collect_view(const render_detail::RenderFr
             }
             auto transparent = item;
             transparent.lod = 0;
-            std::array<float, 3> low, high;
-            low.fill(std::numeric_limits<float>::max());
-            high.fill(std::numeric_limits<float>::lowest());
-            const auto indices = mesh_storage::indices(*data);
-            for (std::uint32_t offset = first; offset < first + count; ++offset)
-            {
-                const auto& vertex = data->vertices[indices[offset]];
-                const std::array point{vertex.x(), vertex.y(), vertex.z()};
-                for (std::size_t axis = 0; axis < 3; ++axis)
-                {
-                    low[axis] = std::min(low[axis], point[axis]);
-                    high[axis] = std::max(high[axis], point[axis]);
-                }
-            }
-            std::array<float, 3> center;
-            for (std::size_t axis = 0; axis < 3; ++axis)
-            {
-                center[axis] = (low[axis] + high[axis]) * .5F;
-            }
-            center = render_detail::transform_point(mesh.model.data(), center);
+            const auto center = render_detail::transform_point(
+                mesh.model.data(), geometry->transparent_center(*data, submesh));
             transparent.depth = -render_detail::transform_point(draw.view, center)[2];
             if (!draw.capture && !mesh.has_lightmap)
             {
@@ -558,16 +542,17 @@ bool RenderSystem::SceneGpuResources::collect_view(const render_detail::RenderFr
             const auto count = draw.capture
                                    ? static_cast<std::uint32_t>(mesh_storage::indices(*data).size())
                                    : item.geometry->index_count(item.lod);
-            if (!collect(0, count, 0))
+            if (!collect(0, count, 0, 0))
             {
                 return fail();
             }
         }
         else
         {
-            for (const auto& range : ranges)
+            for (std::size_t submesh = 0; submesh < ranges.size(); ++submesh)
             {
-                if (!collect(range.first_index(), range.index_count(), range.material_slot()))
+                const auto& range = ranges[submesh];
+                if (!collect(range.first_index(), range.index_count(), range.material_slot(), submesh))
                 {
                     return fail();
                 }

@@ -837,6 +837,32 @@ bool cross_mesh_indices(WindowSystem& window, RenderSystem& renderer, WorldSyste
                   "both meshes and every cluster enter the shared submission");
 }
 
+bool transparent_sort_centers()
+{
+    schema::MeshDataT mesh;
+    for (const float x : {-4.0F, -2.0F, 0.0F, 2.0F, 4.0F, 6.0F, 100.0F})
+    {
+        mesh.vertices.emplace_back(x, 0, 0, 0, 0, 1);
+    }
+    mesh.indices16 = {5, 4, 3, 0, 1, 2};
+    mesh.submeshes.emplace_back(0, 3, 0);
+    mesh.submeshes.emplace_back(3, 3, 0);
+    render_detail::GpuGeometry geometry;
+    if (!expect(geometry.transparent_center(mesh, 1)[0] == -2.0F &&
+                    geometry.transparent_center(mesh, 0)[0] == 4.0F &&
+                    geometry.transparent_center(mesh, 1)[0] == -2.0F,
+                "transparent centers follow each index range even with the same material slot"))
+    {
+        return false;
+    }
+    geometry.release();
+    mesh.submeshes.clear();
+    mesh.indices16.clear();
+    mesh.indices = {0, 1, 2};
+    return expect(geometry.transparent_center(mesh, 0)[0] == -2.0F,
+                  "replacement geometry uses only its referenced vertices for an implicit range");
+}
+
 bool shared_static_indices()
 {
     using render_detail::GpuGeometry;
@@ -910,7 +936,7 @@ int test()
         std::fprintf(stderr, "render submission: device has fewer than 7 instance-data slots\n");
         return 77;
     }
-    if (!shared_static_indices())
+    if (!transparent_sort_centers() || !shared_static_indices())
     {
         return 1;
     }

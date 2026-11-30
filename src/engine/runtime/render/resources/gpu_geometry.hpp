@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -92,6 +93,9 @@ struct GpuGeometry
     [[nodiscard]] bool create_base_indices(mesh_storage::MeshIndexView source,
                                            const std::shared_ptr<StaticIndexPool>& pool = {},
                                            std::uint64_t key = 0);
+    // The local center follows the referenced base indices. Transforms are applied per view.
+    [[nodiscard]] std::array<float, 3> transparent_center(const schema::MeshDataT& mesh,
+                                                          std::size_t submesh);
     [[nodiscard]] bool skinning_bounds(std::span<const std::array<float, 16>> palette,
                                        std::array<float, 3>& minimum,
                                        std::array<float, 3>& maximum) const noexcept;
@@ -191,6 +195,7 @@ private:
     };
     std::vector<Lod> lods_;
     std::vector<schema::MeshSubmesh> submeshes_;
+    std::vector<std::optional<std::array<float, 3>>> transparent_centers_;
     IndexBuffer indices_;
     struct JointBounds
     {
