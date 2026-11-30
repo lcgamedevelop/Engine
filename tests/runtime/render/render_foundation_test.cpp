@@ -354,7 +354,28 @@ bool check_retained_opaque_scene()
             return false;
         }
     }
-    return true;
+    key = {};
+    key.in_place_transparency = true;
+    if (!expect(compile_main_scene(plan, key, error), "Compile an in-place transparent scene"))
+    {
+        return false;
+    }
+    const auto contains = [&](ScenePass pass)
+    {
+        return std::ranges::find(plan.passes(), static_cast<engine::FramePassId>(pass)) !=
+               plan.passes().end();
+    };
+    if (!expect(contains(ScenePass::transparent) && !contains(ScenePass::freeze) &&
+                    !contains(ScenePass::depth),
+                "In-place transparency skips the copy and unused surface depth"))
+    {
+        return false;
+    }
+    key.in_place_transparency = false;
+    key.frame_textures = true;
+    return expect(compile_main_scene(plan, key, error) && contains(ScenePass::freeze) &&
+                      contains(ScenePass::depth),
+                  "Materials reading frame textures retain the copy and scene depth");
 }
 
 bool check_effect_graphs()

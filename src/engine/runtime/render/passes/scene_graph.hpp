@@ -82,6 +82,8 @@ struct SceneGraphKey
     bool combined_depth, reuse_surface, ssr, ao, vsm, msaa_depth, text, extensions, capture;
     std::array<bool, 2> mirrors{};
     bool reuse_opaque = false;
+    bool frame_textures = false;
+    bool in_place_transparency = false;
     bool operator==(const SceneGraphKey&) const = default;
 };
 
@@ -213,7 +215,7 @@ private:
     {
         graph.add(P::surface, {R::mesh_streams}, {R::surface_depth, R::material_surface});
     }
-    else
+    else if (key.ao || key.ssr || key.vsm || key.frame_textures)
     {
         graph.add(P::depth, {R::mesh_streams}, {R::surface_depth});
         if (key.ssr)
@@ -273,10 +275,26 @@ private:
                   {R::reflected_color});
     }
     const auto frozen = key.ssr ? R::reflected_color : R::opaque_color;
-    graph.add(P::freeze, {frozen, R::opaque_depth}, {R::initial_color});
-    graph.add(P::transparent,
-              {R::initial_color, frozen, R::surface_depth, R::opaque_depth, R::mesh_streams},
-              {R::transparent_color}, false, imported.material());
+    if (key.in_place_transparency)
+    {
+        graph.add(P::transparent, {R::opaque_color, R::opaque_depth, R::mesh_streams},
+                  {R::transparent_color}, false, imported.material());
+    }
+    else
+    {
+        graph.add(P::freeze, {frozen, R::opaque_depth}, {R::initial_color});
+        if (key.frame_textures)
+        {
+            graph.add(P::transparent,
+                      {R::initial_color, frozen, R::surface_depth, R::opaque_depth, R::mesh_streams},
+                      {R::transparent_color}, false, imported.material());
+        }
+        else
+        {
+            graph.add(P::transparent, {R::initial_color, R::opaque_depth, R::mesh_streams},
+                      {R::transparent_color}, false, imported.material());
+        }
+    }
     FrameResourceId color = R::transparent_color;
     if (key.text)
     {

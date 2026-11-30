@@ -508,6 +508,12 @@ bool RenderSystem::draw_scene(Camera view_camera, const RenderSettings& renderin
         targets.opaque_environment.reset();
     }
     ENGINE_PROFILE_PLOT("Render.opaqueReused", static_cast<std::int64_t>(reuse_opaque));
+    const bool frame_textures = std::ranges::any_of(list.transparent, [&](const auto& item)
+    {
+        return resources.frame_data.meshes[item.mesh].gpu->materials[item.slot].frame_textures;
+    });
+    const bool in_place_transparency =
+        hdr.prepare_in_place_transparency(!frame_textures && extensions_.empty());
     draw.ambient_occlusion = rendering.ao_enabled;
     const render_detail::SceneGraphKey key{draw.surface_writes_depth,
                                            reuse_surface,
@@ -520,7 +526,9 @@ bool RenderSystem::draw_scene(Camera view_camera, const RenderSettings& renderin
                                            hdr_capture_status_ == SceneCaptureStatus::pending &&
                                                !resources.hdr_capture_pending,
                                            preparation_key.mirrors,
-                                           reuse_opaque};
+                                           reuse_opaque,
+                                           frame_textures,
+                                           in_place_transparency};
     if (resources.main_scene_key != key || !resources.main_scene_plan.begin_cached_frame())
     {
         if (!render_detail::compile_main_scene(resources.main_scene_plan, key, error))
@@ -641,9 +649,16 @@ bool RenderSystem::draw_scene(Camera view_camera, const RenderSettings& renderin
         }
         case Stage::transparent:
         {
+            if (key.in_place_transparency)
+            {
+                hdr.begin_transparency(frozen_scene, view, projection);
+            }
             draw.id = render_detail::transparent_view;
-            draw.textures[0] = frozen_scene;
-            draw.textures[1] = surface.depth();
+            if (key.frame_textures)
+            {
+                draw.textures[0] = frozen_scene;
+                draw.textures[1] = surface.depth();
+            }
             {
                 ENGINE_PROFILE_ZONE("Render.transparentSubmit");
                 if (!resources.draw_meshes(resources.frame_data, resources.draw_lists[2], rendering,

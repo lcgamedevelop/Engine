@@ -68,8 +68,8 @@ namespace
 
 constexpr double delta_time = 1.0 / 60.0;
 constexpr int max_frame_attempts = 200;
-// The submission fixtures use depth and opaque color, with SSR disabled.
-constexpr std::uint32_t opaque_submesh_draws = 2;
+// The submission fixtures have no consumer for the standalone scene depth.
+constexpr std::uint32_t opaque_submesh_draws = 1;
 
 double srgb_to_linear(double value)
 {
@@ -894,7 +894,6 @@ bool test_scene_sampling(const engine::EngineConfig& config)
                              [](const auto& pixel) { return pixel[0] > 8 && pixel[0] < 245; });
     };
     const auto baseline_edges = partial_edges(baseline);
-    const auto prepared_resources = renderer.gpu_resource_count();
     std::uint8_t supported_samples = 1;
     for (const std::uint8_t samples : {2, 4, 8})
     {
@@ -916,8 +915,12 @@ bool test_scene_sampling(const engine::EngineConfig& config)
             !screenshot(windows, renderer, fixture.root, name.c_str(), multisampled) ||
             !expect(
                 partial_edges(multisampled) > baseline_edges + 20,
-                "MSAA resolves real geometry coverage through offscreen HDR and transparency") ||
-            !expect(renderer.set_msaa_samples(samples) && render_frames(windows, renderer, 2) &&
+                "MSAA resolves real geometry coverage through offscreen HDR and transparency"))
+        {
+            return false;
+        }
+        const auto prepared_resources = renderer.gpu_resource_count();
+        if (!expect(renderer.set_msaa_samples(samples) && render_frames(windows, renderer, 2) &&
                         renderer.gpu_resource_count() == prepared_resources,
                     "repeating a sample count retains the current target allocation"))
         {
