@@ -1,0 +1,271 @@
+[common]
+navigation_tile_threshold = 4
+completions_per_frame = 32
+completion_budget_seconds = 0.002
+
+[common.threads]
+worker_limit = 0
+worker_priority = "normal"
+
+[common.runtime]
+max_concurrency = 0
+priority = "high"
+max_pending = 1024
+
+[common.background]
+max_concurrency = 4
+priority = "low"
+max_pending = 128
+
+[common.file]
+max_concurrency = 4
+priority = "low"
+max_pending = 256
+
+
+[common.resource_read]
+max_concurrency = 4
+priority = "low"
+max_pending = 256
+
+
+[common.resource_graph]
+max_concurrency = 4
+priority = "low"
+max_pending = 256
+
+
+[common.movie]
+max_concurrency = 4
+priority = "low"
+max_pending = 256
+
+
+[common.render]
+max_concurrency = 4
+priority = "low"
+max_pending = 256
+
+[common.physics]
+max_concurrency = 0
+priority = "high"
+max_pending = 2048
+
+[common.animation]
+max_concurrency = 0
+priority = "high"
+max_pending = 256
+
+[common.navigation]
+max_concurrency = 0
+priority = "normal"
+max_pending = 256
+
+[common.resources]
+max_in_flight = 8
+max_in_flight_bytes = 134217728
+completion_budget = 32
+
+[common.resources.files]
+max_in_flight = 8
+max_in_flight_bytes = 134217728
+
+[common.animation_sampling]
+min_parallel_count = 8
+batch_size = 16
+
+[common.scene_restore]
+nodes_per_step = 128
+max_seconds = 0.002
+
+[common.rendering]
+maximum_meshlet_candidates = 65536
+texture_batch_size = 8
+texture_staging_bytes = 134217728
+prepare_items_per_step = 64
+prepare_seconds_per_step = 0.002
+upload_bytes_per_step = 8388608
+cluster_tile_size = 64
+cluster_depth_slices = 24
+maximum_lights = 256
+maximum_cluster_lights = 64
+shadow_atlas_size = 4096
+local_shadow_tile_size = 512
+maximum_local_shadow_faces = 24
+vsm_physical_pages = 512
+vsm_pages_per_frame = 16
+maximum_planar_reflections = 2
+
+[platform.android]
+completions_per_frame = 8
+completion_budget_seconds = 0.001
+
+[platform.android.threads]
+worker_limit = 3
+
+[platform.android.runtime]
+max_concurrency = 3
+
+[platform.android.background]
+max_concurrency = 1
+
+[platform.android.file]
+max_concurrency = 1
+
+
+[platform.android.resource_read]
+max_concurrency = 3
+
+
+[platform.android.resource_graph]
+max_concurrency = 1
+
+
+[platform.android.movie]
+max_concurrency = 1
+
+
+[platform.android.render]
+max_concurrency = 3
+
+[platform.android.physics]
+max_concurrency = 3
+
+[platform.android.animation]
+max_concurrency = 2
+
+[platform.android.navigation]
+max_concurrency = 2
+
+[platform.android.resources]
+max_in_flight = 8
+max_in_flight_bytes = 67108864
+completion_budget = 8
+
+[platform.android.resources.files]
+max_in_flight = 2
+max_in_flight_bytes = 67108864
+
+[platform.android.scene_restore]
+nodes_per_step = 256
+max_seconds = 0.004
+
+[platform.android.rendering]
+texture_batch_size = 32
+texture_staging_bytes = 67108864
+prepare_items_per_step = 256
+prepare_seconds_per_step = 0.006
+upload_bytes_per_step = 33554432
+cluster_tile_size = 96
+cluster_depth_slices = 16
+maximum_lights = 128
+maximum_cluster_lights = 32
+local_shadow_tile_size = 256
+maximum_local_shadow_faces = 12
+vsm_physical_pages = 128
+vsm_pages_per_frame = 8
+maximum_planar_reflections = 1
+
+[platform.ios]
+completions_per_frame = 8
+completion_budget_seconds = 0.001
+
+[platform.ios.threads]
+worker_limit = 3
+
+[platform.ios.runtime]
+max_concurrency = 3
+
+[platform.ios.background]
+max_concurrency = 1
+
+[platform.ios.file]
+max_concurrency = 1
+
+
+[platform.ios.resource_read]
+max_concurrency = 1
+
+
+[platform.ios.resource_graph]
+max_concurrency = 1
+
+
+[platform.ios.movie]
+max_concurrency = 1
+
+
+[platform.ios.render]
+max_concurrency = 1
+
+[platform.ios.physics]
+max_concurrency = 3
+
+[platform.ios.animation]
+max_concurrency = 2
+
+[platform.ios.navigation]
+max_concurrency = 2
+
+[platform.ios.resources]
+max_in_flight = 2
+max_in_flight_bytes = 67108864
+completion_budget = 8
+
+[platform.ios.resources.files]
+max_in_flight = 2
+max_in_flight_bytes = 67108864
+
+[platform.ios.scene_restore]
+nodes_per_step = 32
+max_seconds = 0.001
+
+[platform.ios.rendering]
+texture_batch_size = 2
+texture_staging_bytes = 67108864
+prepare_items_per_step = 64
+prepare_seconds_per_step = 0.002
+upload_bytes_per_step = 8388608
+cluster_tile_size = 96
+cluster_depth_slices = 16
+maximum_lights = 128
+maximum_cluster_lights = 32
+local_shadow_tile_size = 256
+maximum_local_shadow_faces = 12
+vsm_physical_pages = 128
+vsm_pages_per_frame = 8
+maximum_planar_reflections = 1
+
+# 浏览器与原生共用任务系统，只调整同一进程的并行预算。
+[platform.web.threads]
+worker_limit = 3
+
+[platform.web.runtime]
+max_concurrency = 3
+
+[platform.web.background]
+max_concurrency = 2
+
+[platform.web.file]
+max_concurrency = 2
+
+[platform.web.resource_read]
+max_concurrency = 2
+
+[platform.web.resource_graph]
+max_concurrency = 2
+
+[platform.web.movie]
+max_concurrency = 2
+
+[platform.web.render]
+max_concurrency = 2
+
+[platform.web.physics]
+max_concurrency = 2
+
+[platform.web.animation]
+max_concurrency = 2
+
+[platform.web.navigation]
+max_concurrency = 2

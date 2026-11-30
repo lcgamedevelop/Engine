@@ -1,0 +1,11 @@
+[common]
+texture_storage = "zstd"
+mesh_storage_overrides = { android = "zstd" }
+mesh_render_data_overrides = { android = "baked" }
+
+[[common.items]]
+name = "game"
+storage = "package"
+storage_overrides = { android = "files" }
+roots = ["scripts/game.ts", "scenes/exterior.scene", "scenes/interior.scene", "ui/lab.rml", "models/bistro/BistroExterior.fbx", "models/bistro/BistroInterior_Wine.fbx"]
+keep = ["fonts/ofl.txt", "models/bistro/license.txt", "models/bistro/readme.txt"]

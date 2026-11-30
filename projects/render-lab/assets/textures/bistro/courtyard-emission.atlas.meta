@@ -1,0 +1,8 @@
+guid = 'a408f08f-7e95-5fc3-80fd-a88bbe97be26'
+importer = 'atlas'
+meta_version = 1
+
+[[subresources]]
+guid = '3313d411-fbd9-4f52-b2b0-cfb00559cb43'
+key = 'pages/0'
+kind = 'texture'

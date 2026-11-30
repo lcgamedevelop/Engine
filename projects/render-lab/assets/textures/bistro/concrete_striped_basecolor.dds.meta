@@ -1,0 +1,12 @@
+guid = "95c6e830-d451-54ae-be63-f35259a4fc86"
+importer = "texture"
+meta_version = 1
+
+[texture]
+format = "auto"
+storage = "native"
+compression = "uastc"
+compression_level = 1
+rdo_quality_scalar = 0.5
+srgb = true
+mipmaps = true

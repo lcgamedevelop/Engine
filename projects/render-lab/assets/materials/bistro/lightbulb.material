@@ -1,0 +1,26 @@
+shader = "00000000-0000-4000-8000-000000000001"
+
+[[parameters]]
+name = "baseColor"
+type = "v4"
+value = [1.0, 0.7754594087600708, 0.5830000042915344, 1.0]
+
+[[parameters]]
+name = "metallic"
+type = "float"
+value = 0.0
+
+[[parameters]]
+name = "roughness"
+type = "float"
+value = 0.65
+
+[[parameters]]
+name = "uvTransform"
+type = "v4"
+value = [1.0, -1.0, 0.0, 1.0]
+
+[[parameters]]
+name = "emissionColor"
+type = "v3"
+value = [1.0, 0.7754594087600708, 0.5830000042915344]

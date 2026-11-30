@@ -1,0 +1,46 @@
+{
+  "exterior": [
+    {
+      "name": "Plaster",
+      "child": "root/BistroExterior/unnamed/Bistro_Research_Exterior_Paris_Chimney_01B4_5963",
+      "slot": 1,
+      "expected": {
+        "baseColorTexture": "textures/bistro/plaster_basecolor.dds",
+        "normalTexture": "textures/bistro/plaster_normal.dds",
+        "ormTexture": "textures/bistro/plaster_specular.dds"
+      }
+    },
+    {
+      "name": "Foliage_Leaves.DoubleSided",
+      "child": "root/BistroExterior/unnamed/Bistro_Research_Exterior__lod0_Italian_Cypress6_3933",
+      "slot": 0,
+      "expected": {
+        "baseColorTexture": "textures/bistro/foliage_leaves_basecolor.dds",
+        "normalTexture": "textures/bistro/foliage_leaves_normal.dds",
+        "ormTexture": "textures/bistro/foliage_leaves_specular.dds"
+      }
+    }
+  ],
+  "interior": [
+    {
+      "name": "Paris_Cashregister",
+      "child": "root/BistroInterior/Bistro_Research_Interior_CashRegister_01A_Mesh_1134",
+      "slot": 0,
+      "expected": {
+        "baseColorTexture": "textures/bistro/paris_cashregister_basecolor.dds",
+        "normalTexture": "textures/bistro/paris_cashregister_normal.dds",
+        "ormTexture": "textures/bistro/paris_cashregister_specular.dds"
+      }
+    },
+    {
+      "name": "TransparentGlass",
+      "child": "root/BistroInterior/Bistro_Research_Interior_CookieJar_Glass_1232",
+      "slot": 0,
+      "expected": {
+        "baseColorTexture": "textures/bistro/transparentglass_basecolor.dds",
+        "normalTexture": "textures/bistro/transparentglass_normal.dds",
+        "ormTexture": "textures/bistro/transparentglass_specular.dds"
+      }
+    }
+  ]
+}

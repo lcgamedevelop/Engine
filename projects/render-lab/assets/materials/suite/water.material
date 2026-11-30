@@ -1,0 +1,38 @@
+shader = "00000000-0000-4000-8000-00000000000c"
+cull = "none"
+blend_mode = "alpha_blend"
+
+[[parameters]]
+name = "baseColor"
+type = "v4"
+value = [0.08, 0.22, 0.28, 0.85]
+
+[[parameters]]
+name = "roughness"
+type = "float"
+value = 0.08
+
+[[parameters]]
+name = "metallic"
+type = "float"
+value = 0.0
+
+[[parameters]]
+name = "waterFlow"
+type = "v2"
+value = [0, 0]
+
+[[parameters]]
+name = "normalScale"
+type = "float"
+value = 0.8
+
+[[parameters]]
+name = "absorptionDistance"
+type = "float"
+value = 1.2
+
+[[parameters]]
+name = "absorptionColor"
+type = "v3"
+value = [0.18, 0.6, 0.72]

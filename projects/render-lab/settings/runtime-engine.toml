@@ -1,0 +1,5 @@
+[common]
+window_title = "Render Lab"
+width = 1280
+height = 720
+target_frame_rate = 60

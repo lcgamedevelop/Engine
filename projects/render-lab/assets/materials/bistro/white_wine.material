@@ -1,0 +1,23 @@
+shader = "00000000-0000-4000-8000-000000000001"
+cull = "none"
+blend_mode = "alpha_blend"
+
+[[parameters]]
+name = "baseColor"
+type = "v4"
+value = [0.22300000488758087, 0.18488357961177826, 0.13290798664093018, 0.5]
+
+[[parameters]]
+name = "metallic"
+type = "float"
+value = 0.0
+
+[[parameters]]
+name = "roughness"
+type = "float"
+value = 0.08
+
+[[parameters]]
+name = "uvTransform"
+type = "v4"
+value = [1.0, -1.0, 0.0, 1.0]

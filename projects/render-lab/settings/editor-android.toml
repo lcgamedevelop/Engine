@@ -1,0 +1,9 @@
+[android]
+package = "org.engine.renderlab"
+label = "Render Lab"
+artifact_name = "render-lab"
+orientation = "landscape"
+
+[android.version]
+name = "0.1.0"
+code = 1

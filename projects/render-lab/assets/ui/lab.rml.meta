@@ -1,0 +1,16 @@
+guid = "aeae5055-9501-573d-be76-ba1b67d72761"
+importer = "ui"
+meta_version = 1
+
+[ui]
+textures = []
+
+[[ui.fonts]]
+family = "body"
+asset = "fonts/lato-regular.ttf"
+shader = "builtin://shaders/font"
+
+[[ui.fonts]]
+family = "heading"
+asset = "fonts/lato-bold.ttf"
+shader = "builtin://shaders/font"
